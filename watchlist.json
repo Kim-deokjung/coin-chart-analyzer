@@ -1,0 +1,62 @@
+{
+  "_설명": [
+    "분석할 지수·종목 목록입니다. market-scan.js 가 이 파일을 읽습니다.",
+    "종목을 넣고 빼려면 items 에 줄을 추가하거나 지우면 됩니다. 다음 자동 실행 때 반영됩니다.",
+    "국내(source: naver)는 6자리 종목코드, 해외(source: yahoo)는 야후 파이낸스 기호를 code 에 적습니다.",
+    "cost = 성적표에서 가정하는 매매 1회당 비용(%). dp = 가격 소수 자릿수.",
+    "여기 든 종목은 널리 알려진 대형주를 예시로 넣은 것이며 추천이 아닙니다."
+  ],
+  "groups": [
+    {
+      "key": "kr-index", "name": "국내 지수", "kind": "index", "source": "naver", "dp": 2, "unit": "", "cost": 0.1,
+      "items": [
+        { "code": "KOSPI", "name": "코스피" },
+        { "code": "KOSDAQ", "name": "코스닥" },
+        { "code": "KPI200", "name": "코스피200" }
+      ]
+    },
+    {
+      "key": "kr-stock", "name": "국내 종목", "kind": "stock", "source": "naver", "dp": 0, "unit": "원", "cost": 0.15,
+      "items": [
+        { "code": "005930", "name": "삼성전자" },
+        { "code": "000660", "name": "SK하이닉스" },
+        { "code": "373220", "name": "LG에너지솔루션" },
+        { "code": "207940", "name": "삼성바이오로직스" },
+        { "code": "005380", "name": "현대차" },
+        { "code": "000270", "name": "기아" },
+        { "code": "068270", "name": "셀트리온" },
+        { "code": "105560", "name": "KB금융" },
+        { "code": "035420", "name": "NAVER" },
+        { "code": "012450", "name": "한화에어로스페이스" }
+      ]
+    },
+    {
+      "key": "world-index", "name": "해외 지수", "kind": "index", "source": "yahoo", "dp": 2, "unit": "", "cost": 0.1,
+      "items": [
+        { "code": "^GSPC", "id": "SPX", "name": "S&P 500", "market": "미국" },
+        { "code": "^NDX", "id": "NDX", "name": "나스닥 100", "market": "미국" },
+        { "code": "^DJI", "id": "DJI", "name": "다우존스", "market": "미국" },
+        { "code": "^SOX", "id": "SOX", "name": "필라델피아 반도체", "market": "미국" },
+        { "code": "^N225", "id": "N225", "name": "닛케이 225", "market": "일본" },
+        { "code": "^HSI", "id": "HSI", "name": "항셍", "market": "홍콩" },
+        { "code": "000001.SS", "id": "SSEC", "name": "상하이 종합", "market": "중국" },
+        { "code": "^GDAXI", "id": "DAX", "name": "독일 DAX", "market": "독일" }
+      ]
+    },
+    {
+      "key": "world-stock", "name": "해외 종목", "kind": "stock", "source": "yahoo", "dp": 2, "unit": "$", "cost": 0.15,
+      "items": [
+        { "code": "AAPL", "name": "애플", "market": "미국" },
+        { "code": "MSFT", "name": "마이크로소프트", "market": "미국" },
+        { "code": "NVDA", "name": "엔비디아", "market": "미국" },
+        { "code": "GOOGL", "name": "알파벳", "market": "미국" },
+        { "code": "AMZN", "name": "아마존", "market": "미국" },
+        { "code": "META", "name": "메타", "market": "미국" },
+        { "code": "TSLA", "name": "테슬라", "market": "미국" },
+        { "code": "AVGO", "name": "브로드컴", "market": "미국" },
+        { "code": "TSM", "name": "TSMC (미국 상장)", "market": "미국" },
+        { "code": "NFLX", "name": "넷플릭스", "market": "미국" }
+      ]
+    }
+  ]
+}
