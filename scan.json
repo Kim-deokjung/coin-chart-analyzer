@@ -1,26 +1,60 @@
 {
-  "generatedAt": "2026-12-19T20:47:54.508Z",
+  "generatedAt": "2026-12-19T23:41:10.114Z",
   "tf": "m60",
   "tfLabel": "1시간",
   "note": "조건 검색 결과이며 매매 추천이 아닙니다. 점수는 동시에 성립한 조건의 수입니다.",
   "exchanges": {
     "upbit": {
       "long": {
-        "scanned": 38,
-        "hits": []
+        "scanned": 37,
+        "hits": [
+          {
+            "sym": "KRW-BARD",
+            "name": "롬바드",
+            "chgRate": 15.38,
+            "score": 7,
+            "reasons": [
+              "거래량 폭증 4.2배 (20봉 평균 대비, 최근 3봉 최대)",
+              "24시간 +15.4% 변동",
+              "정배열 (종가 > MA20 112.05원 > MA60 106.90원)",
+              "RSI 62 상승 우위"
+            ],
+            "price": 120,
+            "stop": 115,
+            "tgt": 133,
+            "rr": 2.6
+          },
+          {
+            "sym": "KRW-TRUST",
+            "name": "인튜이션",
+            "chgRate": 21.95,
+            "score": 6,
+            "reasons": [
+              "!거래량 0.5배 — 뒷받침이 약한 움직임",
+              "24시간 +22.0% 변동",
+              "정배열 (종가 > MA20 105.15원 > MA60 96.92원)",
+              "MACD 골든크로스 (1봉 전)",
+              "RSI 67 상승 우위"
+            ],
+            "price": 109,
+            "stop": 107,
+            "tgt": 118,
+            "rr": 4.5
+          }
+        ]
       },
       "short": {
-        "scanned": 38,
+        "scanned": 37,
         "hits": []
       }
     },
     "binance": {
       "long": {
-        "scanned": 28,
+        "scanned": 25,
         "hits": []
       },
       "short": {
-        "scanned": 28,
+        "scanned": 25,
         "hits": []
       }
     }
