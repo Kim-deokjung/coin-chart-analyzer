@@ -1,27 +1,89 @@
 {
-  "generatedAt": "2026-12-19T13:27:58.218Z",
+  "generatedAt": "2026-12-19T17:47:06.222Z",
   "tf": "m60",
   "tfLabel": "1시간",
   "note": "조건 검색 결과이며 매매 추천이 아닙니다. 점수는 동시에 성립한 조건의 수입니다.",
   "exchanges": {
     "upbit": {
       "long": {
-        "scanned": 40,
-        "hits": []
+        "scanned": 38,
+        "hits": [
+          {
+            "sym": "KRW-WLFI",
+            "name": "월드리버티파이낸셜",
+            "chgRate": 7.33,
+            "score": 5,
+            "reasons": [
+              "거래량 급증 2.6배",
+              "정배열 (종가 > MA20 9.44원 > MA60 9.08원)",
+              "RSI 59 상승 우위"
+            ],
+            "price": 9.66,
+            "stop": 9.175,
+            "tgt": 10.3,
+            "rr": 1.32
+          }
+        ]
       },
       "short": {
-        "scanned": 40,
+        "scanned": 38,
         "hits": []
       }
     },
     "binance": {
       "long": {
-        "scanned": 33,
-        "hits": []
+        "scanned": 31,
+        "hits": [
+          {
+            "sym": "RWUSDUSDT",
+            "name": "RWUSD",
+            "chgRate": 0,
+            "score": 5,
+            "reasons": [
+              "거래량 폭증 4.9배 (20봉 평균 대비, 최근 3봉 최대)",
+              "MACD 골든크로스 (2봉 전)"
+            ],
+            "price": 1.0001,
+            "stop": 1,
+            "tgt": 1.0005,
+            "rr": 4
+          }
+        ]
       },
       "short": {
-        "scanned": 33,
-        "hits": []
+        "scanned": 31,
+        "hits": [
+          {
+            "sym": "ENAUSDT",
+            "name": "ENA",
+            "chgRate": 8.06,
+            "score": 5,
+            "reasons": [
+              "변동성 이탈선 $0.1255 하향",
+              "거래량 2.0배",
+              "MACD 데드크로스 (직전 봉)"
+            ],
+            "price": 0.1247,
+            "stop": 0.1286,
+            "tgt": 0.11966666666666666,
+            "rr": 1.29
+          },
+          {
+            "sym": "TAOUSDT",
+            "name": "TAO",
+            "chgRate": 8.32,
+            "score": 5,
+            "reasons": [
+              "변동성 이탈선 $180.10 하향",
+              "거래량 1.4배",
+              "MACD 데드크로스 (직전 봉)"
+            ],
+            "price": 178.3,
+            "stop": 182.8,
+            "tgt": 160.95,
+            "rr": 3.86
+          }
+        ]
       }
     }
   }
