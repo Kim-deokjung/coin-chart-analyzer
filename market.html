@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>지수·종목 분석기</title>
-<meta name="claude:search" content="국내·해외 지수와 종목의 추세 판정, 지지·저항, 시나리오, 과거 성적표를 한 화면에 보여주는 분석기">
+<title>지수·종목·코인 분석기</title>
+<meta name="claude:search" content="국내·해외 지수, 종목, 코인의 앞으로 2~4주 예상 범위, 급락 위험, 조건 신호와 그 검증 결과, 차트의 지지·저항과 시나리오를 보여주는 분석기">
 <style>
   :root{
     color-scheme:dark;
@@ -38,6 +38,15 @@
   .mini{display:block; font-size:11px; color:var(--muted); font-weight:400;}
   .new{display:inline-block; font-size:10px; font-weight:700; color:#111; background:var(--accent); border-radius:10px; padding:0 6px; margin-left:4px; vertical-align:1px;}
   .badge.sm{font-size:12px; padding:1px 8px; margin-right:4px; white-space:nowrap;}
+  .sig{display:inline-block; font-size:11px; border-radius:10px; padding:0 7px; margin:1px 3px 1px 0; white-space:nowrap; border:1px solid var(--border); color:var(--muted);}
+  .sig.ok{border-color:var(--good); color:var(--good);}
+  .sig.bad{border-color:var(--accent); color:var(--accent);}
+  .risk{font-weight:700; font-variant-numeric:tabular-nums;}
+  .risk.hi{color:var(--accent);}
+  .risk.na{color:var(--muted); font-weight:400;}
+  .pass{color:var(--good); font-weight:700;} .fail{color:var(--muted);}
+  .summary p{margin:0 0 6px;} .summary p:last-child{margin-bottom:0;}
+  .big{font-size:17px; font-weight:700; font-variant-numeric:tabular-nums;}
   @media (max-width:760px){ .opt{display:none;} }
   #nav{display:flex; gap:6px; align-items:center; padding:8px 16px; border-top:1px solid var(--border); overflow-x:auto;}
   #nav button{background:var(--panel2); border:1px solid var(--border); color:var(--muted); padding:5px 12px; border-radius:6px; cursor:pointer; font-size:13px; font-family:inherit; white-space:nowrap;}
@@ -98,19 +107,17 @@
   .scenario{border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-bottom:8px; background:var(--panel2); line-height:1.65;}
   .scenario .tag{font-weight:700;}
   .scenario.bull .tag{color:var(--up);} .scenario.bear .tag{color:var(--down);} .scenario.flat .tag{color:var(--accent);}
-  .scenario .fav{float:right; font-size:11px; color:var(--good); border:1px solid var(--good); border-radius:12px; padding:1px 8px;}
   .note{color:var(--muted); font-size:12px; line-height:1.6; margin-top:6px;}
   .warn{color:var(--accent);}
   #record{padding:0 16px 40px;}
   #record .verdict{background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:12px 14px; font-size:14px; line-height:1.7; margin-bottom:12px;}
-  #record .grid{display:grid; grid-template-columns:minmax(0,1fr); gap:14px;}
   #record h3.sub{font-size:13px; margin:14px 0 6px;}
   #disclaimer{margin-top:20px; padding:10px; border:1px dashed var(--border); border-radius:8px; color:var(--muted); font-size:12px; line-height:1.6;}
 </style>
 </head>
 <body>
 <header>
-  <h1>📊 지수·종목 분석기 <span>with 근거</span></h1>
+  <h1>📊 지수·종목·코인 분석기 <span>예측과 검증</span></h1>
   <a class="other" href="https://kim-deokjung.github.io/coin-chart-analyzer/" target="_blank" rel="noopener">코인 차트 분석기 →</a>
   <div id="priceBox" hidden><div class="price">-</div><div class="chg">-</div></div>
 </header>
@@ -132,7 +139,7 @@
 /* ============================================================
    지수·종목 분석기 — 화면
    계산은 서버(GitHub Actions)에서 market-scan.js 가 하고 market/ 폴더에 남긴다.
-     market/index.json  상황판(목록)   ·   market/<id>.json  항목 하나의 상세
+     market/index.json  상황판(목록)과 예측 검증   ·   market/<id>.json  항목 하나의 상세
    이 페이지는 그 파일을 읽어 그리기만 한다. 시세 사이트는 브라우저에서
    직접 부를 수 없어서(다른 사이트의 요청을 막음) 이런 구조가 됐다.
    ============================================================ */
@@ -174,7 +181,8 @@ const money = (x, o) => { o = o || A; return o.unit === "$" ? "$" + P(x, o) : P(
 // 차트 눈금·라벨용 짧은 표기 (10만 원 이상은 '만' 단위)
 const short = x => A.unit === "원" && A.close >= 100000 ? (x / 10000).toFixed(x >= 1e6 ? 1 : 2) + "만" : fmt(x, A.close >= 1000 ? 0 : A.dp);
 const textW = t => [...String(t)].reduce((w, ch) => w + (ch.charCodeAt(0) < 128 ? 6.4 : 11), 0);
-const STATE = { "1": ["상승 우위", "bull", "--up"], "0": ["중립", "flat", "--muted"], "-1": ["하락 우위", "bear", "--down"] };
+const range = (lo, hi) => `${pct(lo)} ~ ${pct(hi)}`;
+const sign = x => (x > 0 ? "+" : "") + x.toFixed(1);
 
 /* ---------- 눈금 계산 ---------- */
 function niceTicks(lo, hi, n) {
@@ -220,25 +228,27 @@ function attachHover(wrap, svg, n, xOf, top, bottom, fill) {
 const tipRow = (label, value, color) => el("div", { class: "r" },
   el("span", null, color ? el("i", { class: "key-line", style: `border-color:${color}` }) : null, label), el("b", { text: value }));
 
-/* ---------- 가격 차트: 캔들 + 이동평균 + 지지·저항 + 판정 띠 ---------- */
+/* ---------- 가격 차트: 캔들 + 이동평균 + 지지·저항 + 앞으로 4주 예상 범위 ---------- */
 function drawPrice(wrap, a) {
   wrap.replaceChildren();
   const W = wrap.clientWidth || 700, narrow = W < 560, H = narrow ? 320 : 400;
   const full = a.chart, off = narrow ? Math.max(0, full.dates.length - 100) : 0;
   const c = Object.fromEntries(Object.entries(full).map(([k, v]) => [k, v.slice(off)])), n = c.dates.length;
+  const f = a.forecast, ahead = f ? f.horizons.long : 0;        // 오른쪽에 비워 둘 미래 칸 수
   const lows = c.ohlc.map(o => o[2]), highs = c.ohlc.map(o => o[1]);
-  const lvIn = a.levels.map(l => l.price);
+  const lvIn = a.levels.map(l => l.price), cone = f ? [f.long.loPrice, f.long.hiPrice] : [];
   const mas = [...c.ma20, ...c.ma60, ...c.ma120].filter(v => v != null);
-  let lo = Math.min(...lows, ...lvIn, ...mas), hi = Math.max(...highs, ...lvIn, ...mas);
+  let lo = Math.min(...lows, ...lvIn, ...mas, ...cone), hi = Math.max(...highs, ...lvIn, ...mas, ...cone);
   const pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
   // 여백은 적을 글자 길이에 맞춘다 (지수 5,150 과 종목 1,224,000 은 필요한 폭이 다르다)
   const ticks = niceTicks(lo, hi, 5), tickStep = ticks.length > 1 ? ticks[1] - ticks[0] : 1;
-  const tickTxt = v => A.unit === "원" && A.close >= 100000 ? short(v) : fmt(v, tickStep >= 1 ? 0 : tickStep >= 0.1 ? 1 : 2);
-  const gutter = [`현재 ${short(a.close)}`, ...a.levels.map(l => `${l.name.replace(" ", "")} ${short(l.price)}`)];
-  const m = { l: Math.max(34, Math.max(...ticks.map(v => textW(tickTxt(v)))) + 12), r: Math.max(...gutter.map(textW)) + 20, t: 10, b: 40 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
-  const step = pw / n, xOf = i => m.l + step * (i + 0.5), y = v => m.t + (hi - v) / (hi - lo) * ph;
+  const tickTxt = v => A.unit === "원" && A.close >= 100000 ? short(v) : fmt(v, tickStep >= 1 ? 0 : tickStep >= 0.1 ? 1 : tickStep >= 0.01 ? 2 : Math.min(A.dp, 5));
+  const marks = [{ p: a.close, t: `현재 ${short(a.close)}`, now: true }, ...a.levels.map(l => ({ p: l.price, t: `${l.name.replace(" ", "")} ${short(l.price)}` })),
+    ...(f ? [{ p: f.long.hiPrice, t: `4주 상단 ${short(f.long.hiPrice)}`, fc: true }, { p: f.long.loPrice, t: `4주 하단 ${short(f.long.loPrice)}`, fc: true }] : [])];
+  const m = { l: Math.max(34, Math.max(...ticks.map(v => textW(tickTxt(v)))) + 12), r: Math.max(...marks.map(k => textW(k.t))) + 20, t: 10, b: 28 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const step = pw / (n + ahead), xOf = i => m.l + step * (i + 0.5), y = v => m.t + (hi - v) / (hi - lo) * ph;
   const svg = sv("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, tabindex: 0, role: "img",
-    "aria-label": `${a.name} 최근 ${n}거래일 일봉 차트. 좌우 화살표로 날짜를 옮기며 값을 읽을 수 있습니다.` });
+    "aria-label": `${a.name} 최근 ${n}${a.dayWord} 일봉 차트${f ? `와 앞으로 4주 예상 범위 ${P(f.long.loPrice)} ~ ${P(f.long.hiPrice)}` : ""}. 좌우 화살표로 날짜를 옮기며 값을 읽을 수 있습니다.` });
 
   // 가로 눈금선과 값 (왼쪽 안쪽에 적는다 — 오른쪽 여백은 가격대 라벨 자리)
   for (const v of ticks) {
@@ -249,9 +259,17 @@ function drawPrice(wrap, a) {
   for (let i = 1; i < n; i++) if (c.dates[i].slice(0, 7) !== c.dates[i - 1].slice(0, 7)) {
     const mo = +c.dates[i].slice(5, 7);
     svg.append(sv("line", { x1: xOf(i) - step / 2, x2: xOf(i) - step / 2, y1: m.t, y2: m.t + ph, stroke: css("--grid"), "stroke-width": 1 }));
-    svg.append(sv("text", { x: xOf(i) - step / 2 + 3, y: H - 6 }, mo === 1 ? `${c.dates[i].slice(2, 4)}년 1월` : `${mo}월`));
+    svg.append(sv("text", { x: xOf(i) - step / 2 + 3, y: H - 8 }, mo === 1 ? `${c.dates[i].slice(2, 4)}년 1월` : `${mo}월`));
   }
-  // 지지·저항 점선
+  // 앞으로 4주 예상 범위 — 오늘 종가에서 벌어지는 부채꼴 (80%가 이 안에서 끝났다는 뜻이지, 방향을 말하지 않는다)
+  if (f) {
+    const x0 = xOf(n - 1), xs = xOf(n - 1 + f.horizons.short), xl = xOf(n - 1 + f.horizons.long), today = m.l + step * n;
+    svg.append(sv("line", { x1: today, x2: today, y1: m.t, y2: m.t + ph, stroke: css("--muted"), "stroke-width": 1, "stroke-dasharray": "2 4", opacity: .7 }));
+    svg.append(sv("path", { d: `M${x0},${y(a.close)}L${xs},${y(f.short.hiPrice)}L${xl},${y(f.long.hiPrice)}L${xl},${y(f.long.loPrice)}L${xs},${y(f.short.loPrice)}Z`,
+      fill: css("--accent"), "fill-opacity": .13, stroke: css("--accent"), "stroke-width": 1, "stroke-opacity": .7, "stroke-dasharray": "4 3", "stroke-linejoin": "round" }));
+    svg.append(sv("text", { x: (today + m.l + pw) / 2, y: H - 8, "text-anchor": "middle", style: `fill:${css("--accent")}` }, narrow ? "4주" : "앞으로 4주"));
+  }
+  // 지지·저항 점선 (미래 칸까지 이어 그려, 예상 범위 안에 드는지 보이게 한다)
   a.levels.forEach(l => svg.append(sv("line", { x1: m.l, x2: m.l + pw, y1: y(l.price), y2: y(l.price), stroke: css("--muted"), "stroke-width": 1, "stroke-dasharray": "5 4", opacity: .8 })));
   // 캔들 (상승 빨강 / 하락 파랑 — 국내 관례)
   const bw = Math.max(1, Math.min(9, step * 0.68));
@@ -266,122 +284,110 @@ function drawPrice(wrap, a) {
     c[k].forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? "L" : "M"}${xOf(i).toFixed(1)},${y(v).toFixed(1)}`; pen = true; });
     svg.append(sv("path", { d, fill: "none", stroke: css(col), "stroke-width": 2, "stroke-linejoin": "round" }));
   });
-  // 판정 띠 — 그날 종가 기준 종합 판정이 무엇이었는지
-  for (let i = 0, from = 0; i <= n; i++) if (i === n || c.states[i] !== c.states[from]) {
-    const st = c.states[from];
-    svg.append(sv("rect", { x: m.l + step * from + 1, y: m.t + ph + 6, width: Math.max(1, step * (i - from) - 2), height: 6, rx: 2, fill: css(STATE[st][2]), opacity: st === 0 ? .45 : 1 }));
-    from = i;
-  }
-  // 오른쪽 라벨: 현재가 + 가격대 (겹치면 민다)
-  const labels = spread([{ y: y(a.close), t: gutter[0], now: true },
-    ...a.levels.map((l, k) => ({ y: y(l.price), t: gutter[k + 1] }))], 14, m.t + 6, m.t + ph);
-  labels.forEach(l => {
+  // 오른쪽 라벨: 현재가 + 가격대 + 예상 범위 끝 (겹치면 민다)
+  spread(marks.map(k => ({ ...k, y: y(k.p) })), 14, m.t + 6, m.t + ph).forEach(l => {
     if (l.now) svg.append(sv("rect", { x: m.l + pw + 4, y: l.y - 9, width: m.r - 6, height: 17, rx: 4, fill: css("--panel2"), stroke: css("--border") }));
-    svg.append(sv("text", { x: m.l + pw + 9, y: l.y + 4, style: l.now ? `fill:${css("--text")};font-weight:700` : "" }, l.t));
+    svg.append(sv("text", { x: m.l + pw + 9, y: l.y + 4, style: l.now ? `fill:${css("--text")};font-weight:700` : l.fc ? `fill:${css("--accent")}` : "" }, l.t));
   });
   wrap.append(svg);
-  attachHover(wrap, svg, n, xOf, m.t, m.t + ph + 12, i => {
+  attachHover(wrap, svg, n, xOf, m.t, m.t + ph, i => {
     const [o, h, l, cl] = c.ohlc[i], prev = i ? c.ohlc[i - 1][3] : null;
     return [el("div", { class: "d", text: c.dates[i] }),
       tipRow("종가", P(cl) + (prev ? `  (${pct((cl / prev - 1) * 100, 2)})` : "")),
       tipRow("시가", P(o)), tipRow("고가", P(h)), tipRow("저가", P(l)),
-      tipRow("20일 평균", P(c.ma20[i]), css("--s1")), tipRow("60일 평균", P(c.ma60[i]), css("--s2")), tipRow("120일 평균", P(c.ma120[i]), css("--s3")),
-      tipRow("그날 판정", STATE[c.states[i]][0])];
+      tipRow("20일 평균", P(c.ma20[i]), css("--s1")), tipRow("60일 평균", P(c.ma60[i]), css("--s2")), tipRow("120일 평균", P(c.ma120[i]), css("--s3"))];
   });
   return n;
 }
 
-/* ---------- 성적표 차트: 100에서 시작한 자산 (로그 눈금) ---------- */
-function drawEquity(wrap, rec) {
-  wrap.replaceChildren();
-  const series = [["bull", "상승 우위일 때만 보유", "--s1"], ["avoid", "하락 우위일 때만 현금", "--s2"], ["hold", "계속 보유", "--s3"]];
-  const n = rec.months.length, W = wrap.clientWidth || 600, narrow = W < 560, H = narrow ? 260 : 320;
-  const all = series.flatMap(([k]) => rec[k].curve).map(v => Math.max(v, 0.001));
-  const big = v => fmt(v, v < 10 ? 1 : 0);
-  const endTxt = series.map(([k, name]) => narrow ? big(rec[k].curve[n - 1]) : `${name} ${big(rec[k].curve[n - 1])}`);
-  const m = { l: Math.max(44, textW(big(Math.max(...all))) + 12), r: Math.max(...endTxt.map(textW)) + 26, t: 10, b: 24 }, pw = W - m.l - m.r, ph = H - m.t - m.b;
-  const lo = Math.log10(Math.min(...all, 100) * 0.9), hi = Math.log10(Math.max(...all, 100) * 1.1);
-  const xOf = i => m.l + pw * i / (n - 1), y = v => m.t + (hi - Math.log10(Math.max(v, 0.001))) / (hi - lo) * ph;
-  const svg = sv("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, tabindex: 0, role: "img",
-    "aria-label": "판정을 따랐을 때와 계속 보유했을 때의 자산 변화. 좌우 화살표로 시점을 옮길 수 있습니다." });
-  // 눈금: 범위가 넓으면 10배 단위만, 좁으면 1·2·5 단위
-  const wide = hi - lo > 2.6, marks = [];
-  for (let e = -3; e <= 7; e++) for (const k of wide ? [1] : [1, 2, 5]) marks.push(k * Math.pow(10, e));
-  for (const v of marks) if (Math.log10(v) > lo && Math.log10(v) < hi) {
-    svg.append(sv("line", { x1: m.l, x2: m.l + pw, y1: y(v), y2: y(v), stroke: css("--grid"), "stroke-width": 1 }));
-    svg.append(sv("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }, fmt(v, v < 1 ? (v < 0.1 ? 2 : 1) : 0)));
-  }
-  let lastYear = "";
-  rec.months.forEach((d, i) => { const yr = d.slice(0, 4); if (yr !== lastYear && +yr % 5 === 0) { svg.append(sv("text", { x: xOf(i), y: H - 6, "text-anchor": "middle" }, yr)); } lastYear = yr; });
-  series.forEach(([k, , col]) => svg.append(sv("path", { d: rec[k].curve.map((v, i) => `${i ? "L" : "M"}${xOf(i).toFixed(1)},${y(v).toFixed(1)}`).join(""), fill: "none", stroke: css(col), "stroke-width": 2, "stroke-linejoin": "round" })));
-  spread(series.map(([k, , col], j) => ({ y: y(rec[k].curve[n - 1]), col, t: endTxt[j] })), 14, m.t + 6, m.t + ph).forEach(l => {
-    svg.append(sv("line", { x1: m.l + pw + 4, x2: m.l + pw + 14, y1: l.y, y2: l.y, stroke: css(l.col), "stroke-width": 2 }));
-    svg.append(sv("text", { x: m.l + pw + 18, y: l.y + 4 }, l.t));
-  });
-  wrap.append(svg);
-  attachHover(wrap, svg, n, xOf, m.t, m.t + ph, i => [el("div", { class: "d", text: rec.months[i].slice(0, 7) }),
-    ...series.map(([k, name, col]) => tipRow(name, fmt(rec[k].curve[i], 1), css(col)))]);
-}
+/* ---------- 신호 배지 ---------- */
+// 검증을 통과한 신호만 색을 입힌다. 유리한 쪽은 초록, 불리한 쪽은 노랑. 통과 못 한 것은 회색(참고만).
+const sigBadge = s => el("span", { class: "sig" + (s.pass ? (s.excess > 0 ? " ok" : " bad") : ""),
+  title: s.pass ? "과거 검증을 통과한 신호" : "과거 검증을 통과하지 못한 신호 — 참고만", text: s.name.replace(/ \(.*\)/, "") + (s.excess != null ? ` ${sign(s.excess)}%p` : "") + (s.pass ? "" : " · 근거 약함") });
+const riskCell = fc => !fc ? "-" : [el("span", { class: "risk" + (!fc.pass ? " na" : fc.ratio >= 2 ? " hi" : ""), text: `${fc.crash.toFixed(0)}%` }),
+  el("span", { class: "mini", text: fc.pass ? `평소 ${fc.base.toFixed(0)}%${fc.ratio >= 1.5 ? ` · ${fc.ratio}배` : ""}` : "검증 미통과" })];
 
 /* ---------- 상황판: 전체를 한눈에 ---------- */
 function renderBoard() {
-  const all = DATA.groups.flatMap(g => g.items.map(it => ({ ...it, g }))), live = all.filter(it => it.state);
-  const cnt = v => live.filter(it => it.state.value === v).length;
+  const all = DATA.groups.flatMap(g => g.items.map(it => ({ ...it, g }))), live = all.filter(it => it.close != null && it.fc);
   const link = it => el("a", { href: "#" + it.id, text: it.name });
-  const turned = live.filter(it => it.state.days <= 3 && it.state.prev);
-  // 성적표 종합 — 판정을 따르는 것이 계속 보유보다 나았던 항목 수
-  const recRows = DATA.groups.map(g => { const R = g.items.filter(it => it.rec); return R.length ? [g.name, R.length + "개",
-    R.filter(it => it.rec.avoid > it.rec.hold).length + "개", R.filter(it => it.rec.bull > it.rec.hold).length + "개",
-    R.filter(it => it.rec.avoidMdd > it.rec.holdMdd + 5).length + "개", R.filter(it => it.rec.bullMdd > it.rec.holdMdd + 5).length + "개"] : null; }).filter(Boolean);
-  const R = live.filter(it => it.rec), nA = R.filter(it => it.rec.avoid > it.rec.hold).length, nB = R.filter(it => it.rec.bull > it.rec.hold).length;
-  const recVerdict = !R.length ? "" : nA * 2 > R.length && nB * 2 > R.length
-    ? `목록 ${R.length}개 중 판정을 따른 쪽이 계속 보유보다 수익이 좋았던 경우가 절반을 넘습니다(하락 회피 ${nA}개, 상승만 보유 ${nB}개). 다만 과거 결과이고, 아래 한계를 감안해야 합니다.`
-    : `목록 ${R.length}개 중 판정을 따라 사고판 쪽이 그냥 들고 있는 것보다 수익이 좋았던 것은 '하락 우위일 때만 현금' ${nA}개, '상승 우위일 때만 보유' ${nB}개뿐입니다. 이 판정은 매매 신호가 아니라 '지금 상태를 읽는 용도'로 쓰는 것이 맞습니다.`;
+  const risky = live.filter(it => it.fc.pass && it.fc.ratio >= 2).sort((a, b) => b.fc.crash - a.fc.crash);
+  const fired = live.filter(it => it.fc.signals.some(s => s.pass));
+  const weak = live.filter(it => it.fc.signals.length && !it.fc.signals.some(s => s.pass));
 
-  const head = [["이름", ""], ["종가", "num"], ["전일비", "num"], ["20일", "num opt"], ["올해", "num opt"], ["1년 고점 대비", "num opt"], ["종합 판정", ""], ["주봉 / 일봉", "opt"], ["하락 회피 vs 계속 보유 (연 수익률)", "num opt"]];
+  const head = [["이름", ""], ["종가", "num"], ["전일비", "num"], ["20일", "num opt"], ["1년 고점 대비", "num opt"], ["앞으로 4주 예상 범위", "num"], ["급락 위험", "num"], ["조건 신호", ""], ["차트 모양 (주봉 / 일봉)", "opt"]];
   const tone = x => (x > 0 ? "up" : x < 0 ? "down" : "");
   const groupTable = g => {
     const dates = g.items.filter(it => it.date).map(it => it.date).sort(), gd = dates[dates.length - 1];
     const rows = g.items.map(it => {
-      const name = el("td", null, it.state ? el("a", { class: "nm", href: "#" + it.id, text: it.name }) : el("b", { text: it.name }),
+      const okItem = it.close != null;
+      const name = el("td", null, okItem ? el("a", { class: "nm", href: "#" + it.id, text: it.name }) : el("b", { text: it.name }),
         el("span", { class: "mini", text: [g.kind === "stock" ? it.code : null, it.market, it.date && it.date !== gd ? `기준일 ${it.date}` : null].filter(Boolean).join(" · ") }));
-      if (!it.state) return el("tr", null, name, el("td", { colspan: head.length - 1, class: "warn", text: `자료를 받지 못했습니다 — ${it.error || "원인 미상"}` }));
-      const [stName, stCls] = STATE[it.state.value], rec = it.rec;
+      if (!okItem) return el("tr", null, name, el("td", { colspan: head.length - 1, class: "warn", text: `자료를 받지 못했습니다 — ${it.error || "원인 미상"}` }));
+      const fc = it.fc;
       const tr = el("tr", { class: "row" }, name,
         el("td", { class: "num", text: money(it.close, it) }),
         el("td", { class: "num " + tone(it.d1), text: pct(it.d1, 2) }),
         el("td", { class: "num opt " + tone(it.d20), text: pct(it.d20) }),
-        el("td", { class: "num opt " + tone(it.ytd), text: pct(it.ytd) }),
         el("td", { class: "num opt", text: pct(it.fromHigh) }),
-        el("td", null, el("span", { class: "badge sm " + stCls, text: stName }), `${it.state.days}일째`,
-          it.state.days <= 3 && it.state.prev ? el("span", { class: "new", text: "바뀜" }) : null,
+        el("td", { class: "num" }, fc ? [range(fc.lo, fc.hi), el("span", { class: "mini", text: `${P(fc.loPrice, it)} ~ ${P(fc.hiPrice, it)}` })] : "자료 부족"),
+        el("td", { class: "num" }, riskCell(fc)),
+        el("td", null, fc && fc.signals.length ? fc.signals.map(sigBadge) : el("span", { class: "mini", text: "-" }),
           it.error ? el("span", { class: "mini warn", text: "⚠ 갱신 실패 — 직전 결과" }) : null,
           it.warn ? el("span", { class: "mini", text: "자료 주의 있음" }) : null),
-        el("td", { class: "opt", text: `${it.week} / ${it.day}` }),
-        el("td", { class: "num opt" }, rec ? [el(rec.avoid > rec.hold ? "b" : "span", { text: pct(rec.avoid) }), " vs ", el(rec.avoid > rec.hold ? "span" : "b", { text: pct(rec.hold) }),
-          el("span", { class: "mini", text: rec.span })] : "기간 짧음"));
+        el("td", { class: "opt", text: `${it.week} / ${it.day}` }));
       tr.addEventListener("click", ev => { if (ev.target.closest("a")) return; go(it.id); });
       return tr;
     });
     if (!g.items.length) return [el("h2", null, g.name), el("p", { class: "note", text: "아직 넣은 항목이 없습니다." })];
-    return [el("h2", null, g.name, el("small", { text: `기준일 ${gd || "-"} 종가 · 출처 ${g.source}` })),
+    return [el("h2", null, g.name, el("small", { text: `기준일 ${gd || "-"} 종가 · 급락 기준 4주 안에 -${g.crashPct}% · 출처 ${g.source}` })),
       el("div", { class: "scroll" }, el("table", null, el("thead", null, el("tr", null, head.map(([t, c]) => el("th", { class: c, text: t })))), el("tbody", null, rows)))];
   };
 
+  // 검증 표: 묶음별로 이 예측이 과거에 맞았는지
+  const M = DATA.groups.filter(g => g.model);
+  const valRows = M.map(g => { const v = g.model.validation, top = v.crash.buckets[3], low = v.crash.buckets[0];
+    return [g.name, `${v.from}~${v.to}`, `-${v.crash.pct}%`, `${v.crash.baseRate}%`,
+      `${pct(v.crash.skill)} (${pct(v.crash.skillLo)} ~ ${pct(v.crash.skillHi)})`, `${top.actual}%`, `${low.actual}%`, `${v.range.cover20}%`,
+      el("span", { class: v.crash.pass ? "pass" : "fail", text: v.crash.pass ? "통과" : "미통과" })]; });
+  const sigKeys = M.length ? M[0].model.signals.map(s => s.key) : [];
+  const sigRows = sigKeys.map(k => { const first = M[0].model.signals.find(s => s.key === k);
+    return [first.name, ...M.map(g => { const s = g.model.signals.find(x => x.key === k);
+      return !s || !s.enough ? "표본 부족" : el("span", { class: !s.pass ? "fail" : s.excess > 0 ? "pass" : "warn", style: s.pass ? "font-weight:700" : null, text: `${sign(s.excess)}%p${s.pass ? " ✔" : ""}` }); })]; });
+  const sc = DATA.score || { scored: 0, entries: 0 };
+  const liveRows = DATA.groups.filter(g => g.score && g.score.scored).map(g => [g.name, g.score.scored + "건", g.score.inRange + "%", g.score.crashPredicted + "%", g.score.crashActual + "%",
+    g.model && g.model.validation.crash.pass ? (g.score.brier < g.score.brierBase ? "평소 빈도보다 나음" : "평소 빈도보다 못함") : "-"]);
+
   put($("board"),
     el("div", { class: "summary" },
-      el("div", { class: "counts" }, el("b", { class: "up", text: `상승 우위 ${cnt(1)}` }), el("b", { text: `중립 ${cnt(0)}` }), el("b", { class: "down", text: `하락 우위 ${cnt(-1)}` }),
-        el("span", { class: "mini", style: "display:inline", text: `전체 ${live.length}개` })),
-      turned.length ? el("div", null, "최근 3거래일 안에 판정이 바뀐 것: ", turned.flatMap((it, k) => [k ? ", " : "", link(it), ` (${it.state.prev} → ${it.state.name})`]))
-        : el("div", { text: "최근 3거래일 안에 판정이 바뀐 항목은 없습니다." })),
+      el("p", null, el("b", { text: "이 화면은 '오를까 내릴까'를 말하지 않습니다. " }), "같은 자료로 과거를 검증했을 때 방향은 '늘 평균만 말하는 것'보다 잘 맞히지 못했기 때문입니다. 대신 검증에서 맞았던 것 — ",
+        el("b", { text: "앞으로 4주의 예상 범위, 급락 위험, 조건 신호" }), " — 를 보여 줍니다."),
+      el("p", null, el("b", { text: `급락 위험이 평소의 2배 이상 (${risky.length}개): ` }),
+        risky.length ? risky.flatMap((it, k) => [k ? ", " : "", link(it), ` ${it.fc.crash.toFixed(0)}%`]) : "없음"),
+      el("p", null, el("b", { text: `검증된 조건 신호가 뜬 항목 (${fired.length}개): ` }),
+        fired.length ? fired.flatMap((it, k) => [k ? ", " : "", link(it), " ", it.fc.signals.filter(s => s.pass).map(sigBadge)]) : "없음",
+        weak.length ? el("span", { class: "mini", text: `근거가 약한 신호만 뜬 항목: ${weak.map(it => it.name).join(", ")}` }) : null)),
     DATA.groups.flatMap(groupTable),
-    recRows.length ? [el("h2", { text: "성적표 종합 — 이 판정을 따랐다면 과거에 더 벌었나" }),
-      el("div", { class: "summary" }, el("b", { text: recVerdict })),
-      table(["묶음", { t: "성적표 있는 항목", num: 1 }, { t: "하락 회피 > 계속 보유", num: 1 }, { t: "상승만 보유 > 계속 보유", num: 1 }, { t: "낙폭 5%p↑ 줄임 (하락 회피)", num: 1 }, { t: "낙폭 5%p↑ 줄임 (상승만 보유)", num: 1 }], recRows),
-      el("p", { class: "note", text: "하락 회피 = 하락 우위일 때만 현금으로 비켜 있기 · 상승만 보유 = 상승 우위일 때만 들고 있기. 수익률 비교는 최근 10년(자료가 12년이 안 되면 전체 기간) 연평균 기준입니다." }),
-      el("p", { class: "note warn", text: "한계: 종목은 '지금 잘 알려진 대형주'만 골라 넣은 것이라 계속 보유 성적이 실제 기대보다 좋게 나옵니다(중간에 무너진 종목은 목록에 없음 — 생존 편향). 반대로 판정을 따른 쪽이 좋았던 항목도 여러 개 중 우연히 맞았을 수 있습니다." })] : null,
-    el("div", { id: "disclaimer" }, "본 분석은 투자 자문이 아닌 기술적 분석 ", el("b", { text: "교육·참고 자료" }),
-      "이며, 매수·매도 권유가 아닙니다. 목록의 종목은 예시이지 추천이 아닙니다. 모든 투자 판단과 책임은 본인에게 있습니다. 이동평균·전환점처럼 기계가 셀 수 있는 것만 보며, 뉴스·수급·환율·실적은 반영되지 않습니다. 해외 종목은 현지 통화 기준입니다."));
+    el("p", { class: "note", text: "예상 범위 = 4주 뒤 종가가 80% 확률로 들어올 구간(오늘 종가 대비). 10번 중 2번은 벗어납니다. 급락 위험 = 4주 안에 한 번이라도 급락 기준 아래로 내려갈 확률. 차트 모양 = 이동평균선과 고점·저점이 지금 어떻게 놓였는지(방향 예측이 아님)." }),
+
+    M.length ? [el("h2", { text: "검증 — 이 예측은 과거에 맞았나" }),
+      el("p", { class: "note", text: "해마다 '그 전 해까지의 자료'로만 예측을 만들고 그 해 실제와 비교했습니다(미래 자료를 쓰지 않음). 같은 묶음의 항목은 자료를 합쳐 씁니다." }),
+      table(["묶음", "검증 기간", { t: "급락 기준", num: 1 }, { t: "평소 빈도", num: 1 }, { t: "예측 개선율 (우연 범위 90%)", num: 1 }, { t: "'매우 높음' 경고 뒤 실제", num: 1 }, { t: "'낮음' 뒤 실제", num: 1 }, { t: "4주 범위 적중 (목표 80%)", num: 1 }, "급락 위험 판정"], valRows),
+      el("p", { class: "note", text: "예측 개선율 = '늘 평소 빈도만 말하는 것'보다 오차가 얼마나 줄었나. 0%면 쓸모없고, 우연 범위가 0보다 위에 있어야 통과입니다. 통과하지 못한 묶음의 급락 위험은 회색으로 표시하며 참고만 하세요." }),
+      el("h3", { class: "sub", style: "font-size:13px;margin:14px 0 6px", text: "조건 신호 — 그 조건이 뜬 뒤 4주 수익률이 평소보다 얼마나 달랐나" }),
+      table(["조건", ...M.map(g => ({ t: g.name, num: 1 }))], sigRows),
+      el("p", { class: "note", text: "✔ = 통과(우연 범위가 0을 벗어나고, 기간을 반으로 나눠도 같은 방향이고, 유리했던 해가 절반을 넘음 — 마이너스는 반대로 불리했던 해가 절반을 넘음). 통과했더라도 차이는 한 번의 매매로 체감하기 어려울 만큼 작고, 수수료는 빼지 않았습니다." })] : null,
+
+    el("h2", { text: "실시간 채점 — 이 분석기가 실제로 내놓은 예측" }),
+    el("div", { class: "summary" }, sc.entries
+      ? `${sc.since}부터 예측을 매일 기록하고 있습니다. 지금까지 ${sc.entries.toLocaleString("ko-KR")}건, 그중 채점이 끝난 것 ${sc.scored.toLocaleString("ko-KR")}건.` +
+        (sc.scored ? ` 4주 범위 적중 ${sc.inRange}% (목표 80%) · 급락 확률 예측 평균 ${sc.crashPredicted}% → 실제 ${sc.crashActual}%.` : " 예측한 날로부터 4주가 지나야 채점되므로, 첫 결과는 기록 시작 약 4주 뒤에 나옵니다.")
+      : "아직 기록된 예측이 없습니다."),
+    liveRows.length ? table(["묶음", { t: "채점된 예측", num: 1 }, { t: "범위 적중 (목표 80%)", num: 1 }, { t: "급락 예측 평균", num: 1 }, { t: "실제 급락", num: 1 }, "급락 위험 성적"], liveRows) : null,
+    el("p", { class: "note", text: "위 '검증'은 과거를 되돌려 본 것이고, 이 '실시간 채점'은 미리 적어 둔 예측을 나중에 맞춰 본 것입니다. 한 번 적은 예측은 고치지 않습니다. 건수가 수백 건 쌓이기 전에는 운의 영향이 큽니다." }),
+    el("p", { class: "note warn", text: "한계: 목록의 종목·코인은 '지금 잘 알려진 것'만 골라 넣었습니다(중간에 사라진 것은 없음 — 생존 편향). 코인은 자료가 8~9년, 큰 사이클 두세 번뿐입니다. 변동성이 갑자기 바뀌는 사건(전쟁·정책·해킹 등)은 미리 알 수 없습니다." }),
+    el("div", { id: "disclaimer" }, "본 분석은 투자 자문이 아닌 ", el("b", { text: "교육·참고 자료" }),
+      "이며, 매수·매도 권유가 아닙니다. 목록의 항목은 예시이지 추천이 아닙니다. 모든 투자 판단과 책임은 본인에게 있습니다. 가격 자료에서 기계가 셀 수 있는 것만 보며, 뉴스·수급·환율·실적은 반영되지 않습니다. 해외 종목은 현지 통화, 코인은 바이낸스 USDT 가격 기준입니다."));
 }
 
 /* ---------- 화면 그리기 ---------- */
@@ -390,10 +396,10 @@ function render() {
   if (!a) return;
   const group = DATA.groups.find(g => g.key === a.group);
   put($("nav"), el("button", { type: "button", class: "back", text: "← 상황판" }),
-    ((group && group.items) || []).filter(it => it.state).map(it => el("button", { type: "button", "data-id": it.id, "aria-pressed": String(it.id === a.id), text: it.name })));
+    ((group && group.items) || []).filter(it => it.close != null).map(it => el("button", { type: "button", "data-id": it.id, "aria-pressed": String(it.id === a.id), text: it.name })));
   [...$("nav").children].forEach(b => b.addEventListener("click", () => go(b.dataset.id || "")));
   const cur = $("nav").querySelector('[aria-pressed="true"]'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: "nearest", inline: "center" });
-  const [stName, stCls] = STATE[a.state.value], up = a.change.d1 >= 0;
+  const up = a.change.d1 >= 0, f = a.forecast, D = a.dayWord;
   put($("priceBox"), el("div", { class: "price", text: money(a.close) }),
     el("div", { class: "chg " + (up ? "up" : "down"), text: `${up ? "▲" : "▼"} ${P(Math.abs(a.change.d1pt))} (${pct(a.change.d1, 2)})` }));
 
@@ -401,124 +407,137 @@ function render() {
   const tile = (k, v) => el("div", { class: "tile" }, el("div", { class: "k", text: k }), el("div", { class: "v", text: v }));
   const priceWrap = el("div", { class: "chart" });
   const keyLine = (v, t) => el("span", null, el("i", { class: "key-line", style: `border-color:var(${v})` }), t);
-  const keyBox = (v, t) => el("span", null, el("i", { class: "key-box", style: `background:var(${v})` }), t);
+  const keyBox = (v, t, o) => el("span", null, el("i", { class: "key-box", style: `background:var(${v})${o ? ";opacity:" + o : ""}` }), t);
   const c = a.chart, last = c.dates.length, priceTitle = el("h3");
-  put($("left"), 
+  put($("left"),
     el("div", { class: "tiles" }, tile("5일", pct(a.change.d5)), tile("20일", pct(a.change.d20)), tile("60일", pct(a.change.d60)),
       tile("올해", pct(a.change.ytd)), tile("1년 최고 대비", pct(a.range52.fromHigh)), tile("1년 최저 대비", pct(a.range52.fromLow))),
     el("div", { class: "card" },
       priceTitle,
       el("div", { class: "legend" }, keyBox("--up", "상승한 날"), keyBox("--down", "하락한 날"),
         keyLine("--s1", "20일 평균"), keyLine("--s2", "60일 평균"), keyLine("--s3", "120일 평균"),
-        el("span", { text: "점선 = 지지·저항" }), el("span", { class: "wrap", text: "아래 띠 = 그날의 판정 (빨강 상승 우위 · 회색 중립 · 파랑 하락 우위)" })),
+        el("span", { text: "점선 = 지지·저항" }), f ? keyBox("--accent", "오른쪽 옅은 부채꼴 = 앞으로 4주 예상 범위(80%)", .45) : null),
       priceWrap,
-      el("details", null, el("summary", { text: "표로 보기 (최근 20거래일)" }),
-        table(["날짜", { t: "시가", num: 1 }, { t: "고가", num: 1 }, { t: "저가", num: 1 }, { t: "종가", num: 1 }, { t: "전일비", num: 1 }, "판정"],
+      el("details", null, el("summary", { text: `표로 보기 (최근 20${D})` }),
+        table(["날짜", { t: "시가", num: 1 }, { t: "고가", num: 1 }, { t: "저가", num: 1 }, { t: "종가", num: 1 }, { t: "전일비", num: 1 }],
           c.dates.slice(-20).map((d, k) => { const i = last - 20 + k, o = c.ohlc[i];
-            return [d, P(o[0]), P(o[1]), P(o[2]), P(o[3]), pct((o[3] / c.ohlc[i - 1][3] - 1) * 100, 2), STATE[c.states[i]][0]]; }).reverse()))),
+            return [d, P(o[0]), P(o[1]), P(o[2]), P(o[3]), pct((o[3] / c.ohlc[i - 1][3] - 1) * 100, 2)]; }).reverse()))),
     el("p", { class: "note", text: `1년 최고 ${P(a.range52.high)} (${a.range52.highDate}) · 1년 최저 ${P(a.range52.low)} (${a.range52.lowDate})` }));
-  priceTitle.textContent = `${a.name} 일봉 — 최근 ${drawPrice(priceWrap, a)}거래일`;
+  priceTitle.textContent = `${a.name} 일봉 — 최근 ${drawPrice(priceWrap, a)}${D}${f ? " + 앞으로 4주 예상 범위" : ""}`;
 
-  /* 오른쪽: 근거 리포트 */
+  /* 오른쪽: 예측 + 차트 읽기 */
   const s = a.scenarios, lv = Object.fromEntries(a.levels.map(l => [l.key, l]));
-  const fav = k => s.favored === k ? el("span", { class: "fav", text: "현재 우위" }) : null;
   const be = rr => `${Math.round(100 / (1 + rr))}%`;   // 본전에 필요한 승률
+  const reach = k => lv[k].reach == null ? "" : ` (4주 안에 닿을 확률 ${lv[k].reach.toFixed(0)}%)`;
   const rrRows = [];
   if (s.now) rrRows.push(["지금 진입 (목표 저항 1)", P(s.now.stop), P(s.now.target), `1 : ${s.now.rr.toFixed(2)}`, be(s.now.rr)]);
   if (s.bull.rr > 0) rrRows.push(["저항 1 돌파 확인 후 진입", P(s.bull.invalid), P(s.bull.target), `1 : ${s.bull.rr.toFixed(2)}`, be(s.bull.rr)]);
-  const v = a.volatility;
-  put($("analysis"), 
-    el("div", { class: "headline" }, el("span", { class: "badge " + stCls, text: stName }), el("b", { text: a.name }), ` · ${a.date} 종가 기준`, el("br"),
-      `현재 구조는 `, el("b", { text: stName }), ` (${a.state.since}부터 ${a.state.days}거래일째${a.state.prev ? `, 그 전은 ${a.state.prev}` : ""}), 핵심 분기점은 `, el("b", { text: a.keyLine }), "입니다."),
+  const v = a.volatility, act = f ? f.signals.filter(x => x.active) : [];
+  const cr = f && f.crash, val = f && f.validation;
+  put($("analysis"),
+    el("div", { class: "headline" }, el("b", { text: a.name }), ` · ${a.date} 종가 ${money(a.close)} 기준`, el("br"),
+      f ? ["앞으로 4주 예상 범위 ", el("span", { class: "big", text: `${P(f.long.loPrice)} ~ ${P(f.long.hiPrice)}` }), ` (${range(f.long.lo, f.long.hi)})`, el("br"),
+        `급락 위험(4주 안에 -${cr.pct}%) `, el("span", { class: "big" + (cr.pass && cr.ratio >= 2 ? " warn" : ""), text: `${cr.prob.toFixed(0)}%` }),
+        cr.pass ? ` — 평소 ${cr.base.toFixed(0)}%${cr.ratio >= 1.5 ? `의 ${cr.ratio}배` : cr.ratio <= 0.67 ? "보다 낮음" : "와 비슷"}` : " — 이 묶음에서는 검증 미통과(참고만)",
+        act.length ? [el("br"), "뜬 조건: ", act.map(sigBadge)] : null]
+        : "예측을 만들 만큼 자료가 쌓이지 않았습니다."),
     (a.warnings || []).map(w => el("p", { class: "note warn", text: "⚠ 자료 주의: " + w })),
 
-    el("h2", { text: "1. 추세 — 주봉과 일봉" }),
-    el("p", { class: "note", text: "큰 흐름(주봉)이 우선합니다. 가중치 주봉 3 : 일봉 2로 합쳐 종합 판정을 냅니다." }),
-    table(["기준", "판정", "근거"], [["주봉", el("b", { text: a.trend.week.verdict }), el("div", null, a.trend.week.reasons.map(r => el("div", { text: r })))],
+    f ? [el("h2", { text: "1. 앞으로 2~4주 — 예상 범위와 급락 위험" }),
+      table(["기간", { t: "80% 예상 범위 (종가)", num: 1 }, { t: "오늘 대비", num: 1 }],
+        [[`2주 뒤 (${f.horizons.short}${D})`, `${P(f.short.loPrice)} ~ ${P(f.short.hiPrice)}`, range(f.short.lo, f.short.hi)],
+         [`4주 뒤 (${f.horizons.long}${D})`, `${P(f.long.loPrice)} ~ ${P(f.long.hiPrice)}`, range(f.long.lo, f.long.hi)]]),
+      el("p", { class: "note", text: `과거 같은 방법으로 낸 4주 범위에 실제 종가가 들어온 비율은 ${val.range.cover20}%였습니다(목표 80%). 10번 중 2번은 범위를 벗어난다는 뜻이기도 합니다. 범위가 넓은 것은 최근 하루 흔들림이 크기 때문입니다 — 예상 하루 변동 약 ${f.sigma.toFixed(1)}%.` }),
+      el("p", null, `4주 안에 한 번이라도 `, el("b", { text: `${P(cr.price)} (-${cr.pct}%)` }), ` 아래로 내려갈 확률: `, el("b", { text: `${cr.prob.toFixed(0)}%` }), ` · 평소 ${cr.base.toFixed(0)}%`),
+      cr.pass ? el("p", { class: "note", text: `과거 검증(${val.from}~${val.to}): 위험을 '매우 높음'으로 본 날 뒤에는 실제로 ${val.crash.buckets[3].actual}%가 급락했고, '낮음'으로 본 날 뒤에는 ${val.crash.buckets[0].actual}%였습니다. 높게 예측한 구간에서는 실제보다 조금 높게 말하는 경향이 있습니다.` })
+        : el("p", { class: "note warn", text: `⚠ ${a.groupName}에서는 이 급락 위험 예측이 '늘 평소 빈도만 말하는 것'보다 낫다는 것이 확인되지 않았습니다(개선율 ${pct(val.crash.skill)}, 우연 범위 ${pct(val.crash.skillLo)} ~ ${pct(val.crash.skillHi)}). 숫자는 참고만 하세요. 예상 범위는 이 묶음에서도 적중률이 목표에 가깝습니다.` }),
+      el("p", { class: "note", text: `방향(오를지 내릴지)은 예측하지 않습니다. ${a.groupName}의 과거 전체에서 4주 뒤 오른 비율은 ${f.baseline.up20}%(평균 ${pct(f.baseline.avg20)})였고, 추세·보조지표·거시지표를 더해도 이 비율을 믿을 만하게 바꾸지 못했습니다.` }),
+
+      el("h2", { text: "2. 조건 신호 — 과거에 이 조건 뒤 4주는 어땠나" }),
+      table(["조건", "지금", { t: "평소 대비", num: 1 }, { t: "오른 비율", num: 1 }, { t: "유리했던 해", num: 1 }, "검증"],
+        f.signals.map(x => [el("span", { title: x.desc, text: x.name }), x.active ? el("b", { class: "warn", text: "떴음" }) : el("span", { class: "fail", text: "아님" }),
+          x.enough ? `${sign(x.excess)}%p` : "-", x.enough ? `${x.up}%` : "-", x.enough ? `${x.yearsFav}/${x.yearsAll}` : "-",
+          !x.enough ? "표본 부족" : el("span", { class: !x.pass ? "fail" : x.excess > 0 ? "pass" : "warn", text: !x.pass ? "근거 약함" : x.excess > 0 ? "통과" : "통과 (불리한 쪽)" })])),
+      el("p", { class: "note", text: `${a.groupName} 전체의 과거 기준입니다(평소 오른 비율 ${f.baseline.up20}%). 5일 급락 = 최근 5일 낙폭이 평소 5일 흔들림의 2배 이상. '통과'여도 평균의 차이일 뿐이며, 조건이 뜬 뒤에도 나쁜 쪽 10%는 4주에 ${Math.min(...f.signals.filter(x => x.enough).map(x => x.worst10)).toFixed(0)}% 안팎까지 빠졌습니다.` })] : null,
+
+    el("h2", { text: "3. 지금 차트의 모양 — 주봉과 일봉" }),
+    el("p", { class: "note", text: "이동평균선 배열과 고점·저점 구조로 지금 상태를 읽은 것입니다. 앞으로의 방향을 말하지 않습니다." }),
+    table(["기준", "모양", "근거"], [["주봉", el("b", { text: a.trend.week.verdict }), el("div", null, a.trend.week.reasons.map(r => el("div", { text: r })))],
       ["일봉", el("b", { text: a.trend.day.verdict }), el("div", null, a.trend.day.reasons.map(r => el("div", { text: r })))]]),
 
-    el("h2", { text: "2. 핵심 가격대" }),
-    table(["구분", { t: "가격", num: 1 }, { t: "현재 대비", num: 1 }, "근거"], [
-      ...["r2", "r1"].map(k => [lv[k].name, P(lv[k].price), pct(lv[k].dist), lv[k].source]),
-      [el("b", { text: "현재" }), el("b", { text: P(a.close) }), "-", "-"],
-      ...["s1", "s2"].map(k => [lv[k].name, P(lv[k].price), pct(lv[k].dist), lv[k].source])]),
-    el("p", { class: "note", text: "전환점 = 가격이 방향을 바꾼 자리. 여러 번 방향이 바뀐 가격대일수록 다시 반응할 가능성을 높게 봅니다. 차트의 점선입니다." }),
+    el("h2", { text: "4. 핵심 가격대와 4주 안에 닿을 확률" }),
+    table(["구분", { t: "가격", num: 1 }, { t: "현재 대비", num: 1 }, { t: "닿을 확률", num: 1 }, "근거"], [
+      ...["r2", "r1"].map(k => [lv[k].name, P(lv[k].price), pct(lv[k].dist), lv[k].reach == null ? "-" : lv[k].reach.toFixed(0) + "%", lv[k].source]),
+      [el("b", { text: "현재" }), el("b", { text: P(a.close) }), "-", "-", "-"],
+      ...["s1", "s2"].map(k => [lv[k].name, P(lv[k].price), pct(lv[k].dist), lv[k].reach == null ? "-" : lv[k].reach.toFixed(0) + "%", lv[k].source])]),
+    el("p", { class: "note", text: "전환점 = 가격이 방향을 바꾼 자리(차트의 점선). 닿을 확률 = 4주 안에 장중 한 번이라도 그 가격을 건드릴 확률로, 그 가격까지의 거리와 최근 흔들림 크기만으로 계산합니다. '지지선이라서 버틴다'는 효과는 넣지 않았습니다." }),
 
-    el("h2", { text: "3. 보조지표" }),
+    el("h2", { text: "5. 보조지표" }),
     el("ul", { class: "reasons" }, a.indicators.map(t => el("li", { text: t }))),
-    el("p", { class: "note", text: "보조지표는 '보조'입니다. 가격 구조와 충돌하면 가격 구조를 우선합니다." }),
+    el("p", { class: "note", text: "보조지표는 지금 상태를 설명하는 용도입니다. 위 2번 표에서 보듯, 이것만으로 4주 뒤 방향을 맞히지는 못했습니다." }),
 
-    el("h2", { text: "4. 시나리오 (조건 → 목표 → 무효화)" }),
-    el("div", { class: "scenario bull" }, fav("bull"), el("span", { class: "tag", text: "▲ 상승 시나리오" }), el("br"),
-      "조건: 저항 1 ", el("b", { text: P(s.bull.trigger) }), "을 종가로 돌파", el("br"), "목표: ", el("b", { text: P(s.bull.target) }), el("br"),
+    el("h2", { text: "6. 시나리오 (조건 → 목표 → 무효화)" }),
+    el("div", { class: "scenario bull" }, el("span", { class: "tag", text: "▲ 상승 시나리오" }), el("br"),
+      "조건: 저항 1 ", el("b", { text: P(s.bull.trigger) }), "을 종가로 돌파" + reach("r1"), el("br"), "목표: ", el("b", { text: P(s.bull.target) }), reach("r2"), el("br"),
       "무효화: 지지 1 ", el("b", { text: P(s.bull.invalid) }), " 종가 이탈 시 폐기"),
-    el("div", { class: "scenario bear" }, fav("bear"), el("span", { class: "tag", text: "▼ 하락 시나리오" }), el("br"),
-      "조건: 지지 1 ", el("b", { text: P(s.bear.trigger) }), "을 종가로 이탈", el("br"), "목표: ", el("b", { text: P(s.bear.target) }), el("br"),
+    el("div", { class: "scenario bear" }, el("span", { class: "tag", text: "▼ 하락 시나리오" }), el("br"),
+      "조건: 지지 1 ", el("b", { text: P(s.bear.trigger) }), "을 종가로 이탈" + reach("s1"), el("br"), "목표: ", el("b", { text: P(s.bear.target) }), reach("s2"), el("br"),
       "무효화: 저항 1 ", el("b", { text: P(s.bear.invalid) }), " 종가 회복 시 폐기"),
-    el("div", { class: "scenario flat" }, fav("flat"), el("span", { class: "tag", text: "■ 횡보 시나리오" }), el("br"),
-      `범위: ${P(s.flat.low)} ~ ${P(s.flat.high)} 박스. 박스 안에서는 방향 근거가 약하고, 이탈 방향 확인이 먼저입니다.`),
+    el("div", { class: "scenario flat" }, el("span", { class: "tag", text: "■ 횡보 시나리오" }), el("br"),
+      `범위: ${P(s.flat.low)} ~ ${P(s.flat.high)} 박스. 박스 안에서는 이탈 방향 확인이 먼저입니다.`),
+    el("p", { class: "note", text: "괄호 안 확률은 '닿을' 확률이지 '종가로 돌파·이탈할' 확률이 아닙니다(그보다 낮습니다). 두 시나리오의 확률을 더해 100%가 되지 않는 것은 4주 안에 위아래를 모두 건드리는 경우가 있어서입니다." }),
 
-    el("h2", { text: "5. 손익비와 변동성" }),
+    el("h2", { text: "7. 손익비와 변동성" }),
     rrRows.length ? table(["진입 가정", { t: "손절 기준", num: 1 }, { t: "목표", num: 1 }, { t: "손익비", num: 1 }, { t: "본전 승률", num: 1 }], rrRows)
       : el("p", { class: "note", text: "현재가가 지지·저항 사이에 있지 않아 손익비 계산을 생략했습니다." }),
     el("p", { class: "note", text: "손익비 = 목표까지 거리 ÷ 손절까지 거리. 본전 승률 = 이 손익비로 손해를 안 보려면 필요한 적중률(수수료 제외)." }),
     s.now && s.now.stopVolUnits < 1 ? el("p", { class: "note warn", text: `⚠ 손절 기준까지의 거리가 하루 평균 등락폭의 ${s.now.stopVolUnits}배뿐입니다. 평소 흔들림만으로도 닿을 수 있어, 손익비가 실제보다 좋아 보입니다.` }) : null,
-    el("p", { class: "note" + (v.ratio >= 1.5 ? " warn" : ""), text: `최근 20거래일 하루 평균 등락폭 ${v.avgAbs20.toFixed(2)}% — 지난 5년 평균(${v.avgAbs5y.toFixed(2)}%)의 ${v.ratio}배${v.ratio >= 1.5 ? ". 평소보다 크게 흔들리는 구간입니다." : "."}` }),
+    el("p", { class: "note" + (v.ratio >= 1.5 ? " warn" : ""), text: `최근 20${D} 하루 평균 등락폭 ${v.avgAbs20.toFixed(2)}% — 지난 5년 평균(${v.avgAbs5y.toFixed(2)}%)의 ${v.ratio}배${v.ratio >= 1.5 ? ". 평소보다 크게 흔들리는 구간입니다." : "."}` }),
 
-    el("div", { id: "disclaimer" }, "본 분석은 투자 자문이 아닌 기술적 분석 ", el("b", { text: "교육·참고 자료" }),
-      "이며, 매수·매도 권유가 아닙니다. 모든 투자 판단과 책임은 본인에게 있습니다. 이동평균·전환점처럼 기계가 셀 수 있는 것만 보며, 뉴스·수급·환율·실적은 반영되지 않습니다. " +
+    el("div", { id: "disclaimer" }, "본 분석은 투자 자문이 아닌 ", el("b", { text: "교육·참고 자료" }),
+      "이며, 매수·매도 권유가 아닙니다. 모든 투자 판단과 책임은 본인에게 있습니다. 가격 자료에서 기계가 셀 수 있는 것만 보며, 뉴스·수급·환율·실적은 반영되지 않습니다. " +
       `수치는 ${a.source} 공개 시세 기반이며 오류가 있을 수 있습니다.`));
 
-  renderRecord(a);
+  renderTrust(a);
 }
 
-/* ---------- 성적표: 이 판정이 과거에 어땠나 ---------- */
-function renderRecord(a) {
-  const r = a.record;
-  if (!r) { put($("record"), el("h2", { text: `성적표 — ${a.name}` }),
-    el("p", { class: "note", text: `자료가 ${a.firstDate}부터 ${a.bars.toLocaleString("ko-KR")}거래일뿐이라 성적표를 만들지 않았습니다. 판정 규칙을 검증하려면 최소 2년치 이상의 판정 기록이 필요합니다.` })); return; }
-  const f = r.full, t = r.recent, fw = r.forward;
-  const beats = p => (p ? ["bull", "avoid"].filter(k => p[k].cagr > p.hold.cagr) : []);
-  const bF = beats(f), bT = t ? beats(t) : bF;
-  const isIndex = a.kind === "index";
-  const basis = isIndex ? "지수는 배당을 뺀 가격 지수이고, 실제로는 지수를 따라가는 ETF로 사게 되므로 보수·추적 오차가 더 붙습니다."
-    : "주가는 액면분할 등을 반영한 수정주가이고 배당은 빠져 있습니다." + (a.unit === "$" ? " 현지 통화(달러) 기준이라 환율 변동과 환전 비용은 반영되지 않습니다." : "") +
-      " 지금까지 살아남아 커진 종목을 골라 본 결과라 '계속 보유' 성적은 실제 기대보다 좋게 나옵니다(생존 편향).";
-  const verdict = !bF.length && !bT.length ? "이 판정을 따라 사고팔아도, 그냥 들고 있는 것보다 수익이 좋았다는 증거는 없습니다."
-    : bF.length === 2 && bT.length === 2 ? "과거에는 이 판정을 따르는 쪽이 계속 보유보다 수익이 좋았습니다. 다만 과거 결과이며 앞으로도 그렇다는 보장은 아닙니다."
-    : "판정을 따르는 것이 유리했는지는 방식과 기간에 따라 엇갈립니다. 일관된 우위라고 보기 어렵습니다.";
-  const cmp = (p, k, name) => `${name}: 연 ${pct(p[k].cagr)} (계속 보유 ${pct(p.hold.cagr)}), 최대 낙폭 ${p[k].mdd.toFixed(1)}% (계속 보유 ${p.hold.mdd.toFixed(1)}%)`;
-  const rows = p => [["계속 보유", "hold"], ["상승 우위일 때만 보유", "bull"], ["하락 우위일 때만 현금", "avoid"]].map(([nm, k]) =>
-    [nm, pct(p[k].cagr), `${p[k].mdd.toFixed(1)}%`, `${p[k].trades}회`, `${p[k].inMarket}%`]);
-  const head = ["방식", { t: "연평균 수익률", num: 1 }, { t: "최대 낙폭", num: 1 }, { t: "매매", num: 1 }, { t: "보유 기간", num: 1 }];
-  const eqWrap = el("div", { class: "chart" });
-  const keyLine = (v, tx) => el("span", null, el("i", { class: "key-line", style: `border-color:var(${v})` }), tx);
-  put($("record"), 
-    el("h2", { text: `성적표 — ${a.name}에서 이 판정은 과거에 어땠나` }),
-    el("div", { class: "verdict" }, el("b", { text: verdict }), el("br"),
-      cmp(f, "bull", `전체 ${f.years}년 · 상승 우위일 때만 보유`), el("br"), cmp(f, "avoid", `전체 ${f.years}년 · 하락 우위일 때만 현금`),
-      t ? [el("br"), cmp(t, "bull", "최근 10년 · 상승 우위일 때만 보유"), el("br"), cmp(t, "avoid", "최근 10년 · 하락 우위일 때만 현금")] : null),
-    el("div", { class: "grid" },
-      el("div", { class: "card" }, el("h3", { text: `100으로 시작한 자산의 변화 — ${f.from} ~ ${f.to} (세로축은 로그 눈금)` }),
-        el("div", { class: "legend" }, keyLine("--s1", "상승 우위일 때만 보유"), keyLine("--s2", "하락 우위일 때만 현금"), keyLine("--s3", "계속 보유")), eqWrap),
-      el("div", null,
-        el("h3", { class: "sub", text: `전체 기간 (${f.from} ~ ${f.to})` }), table(head, rows(f)),
-        t ? [el("h3", { class: "sub", text: `최근 10년 (${t.from} ~ ${t.to})` }), table(head, rows(t))] : null,
-        el("h3", { class: "sub", text: `판정이 나온 뒤 ${fw.horizon}거래일 동안` }),
-        table(["그날의 판정", { t: "해당 일수", num: 1 }, { t: "평균 등락", num: 1 }, { t: "오른 비율", num: 1 }],
-          [["상승 우위", "bull"], ["중립", "flat"], ["하락 우위", "bear"], ["전체 (기준선)", "all"]].map(([nm, k]) =>
-            [nm, fw[k].days.toLocaleString("ko-KR") + "일", pct(fw[k].avg, 2), fw[k].up == null ? "-" : fw[k].up.toFixed(1) + "%"])))),
-    el("p", { class: "note", text: `계산 가정: 판정은 그날 종가로 내고, 매매는 다음 거래일 종가에 한다고 봅니다(하루 늦게 반응). 매매 1회당 비용 ${r.cost}%(가정). 현금 보유 중 이자는 0으로 계산. ${basis} 판정 규칙은 매일 같은 것을 과거 전체에 다시 적용합니다 — 미래 자료는 쓰지 않습니다.` }),
-    el("p", { class: "note", text: "최대 낙폭 = 그 기간 중 고점에서 가장 많이 빠졌던 폭. 연평균 수익률이 비슷하다면 낙폭이 작은 쪽이 버티기 쉽습니다." }));
-  drawEquity(eqWrap, f);
+/* ---------- 이 예측을 얼마나 믿을 수 있나: 과거 검증 + 이 항목의 예측 기록 ---------- */
+function renderTrust(a) {
+  const f = a.forecast, L = a.log;
+  if (!f) { put($("record"), el("h2", { text: `예측 검증 — ${a.name}` }),
+    el("p", { class: "note", text: `자료가 ${a.firstDate}부터 ${a.bars.toLocaleString("ko-KR")}${a.dayWord}뿐이거나 같은 묶음의 자료가 부족해 예측을 만들지 않았습니다.` })); return; }
+  const v = f.validation, D = a.dayWord, hl = f.horizons.long;
+  const logRows = L && L.recent ? [...L.recent].reverse().map(e => [e.d, P(e.c), range(e.lo, e.hi), e.p.toFixed(0) + "%",
+    e.end == null ? el("span", { class: "fail", text: "채점 대기" }) : pct(e.end),
+    e.end == null ? "-" : el("span", { class: e.in ? "pass" : "warn", text: e.in ? "범위 안" : "범위 밖" }),
+    e.end == null ? "-" : (e.crash ? el("span", { class: "warn", text: `급락 있었음 (${pct(e.min)})` }) : `없었음 (최저 ${pct(e.min)})`)]) : [];
+  put($("record"),
+    el("h2", { text: `이 예측을 얼마나 믿을 수 있나 — ${a.groupName} 검증 (${v.from}~${v.to})` }),
+    el("div", { class: "verdict" },
+      el("b", { text: `예상 범위: 과거 4주 범위 적중률 ${v.range.cover20}%, 2주 범위 ${v.range.cover10}% (목표 80%).` }), ` 흔들림이 큰 시기 ${v.range.coverHighVol}% · 작은 시기 ${v.range.coverLowVol}%.`, el("br"),
+      el("b", { text: `급락 위험: ${v.crash.pass ? "검증 통과" : "검증 미통과"}.` }),
+      ` '늘 평소 빈도(${v.crash.baseRate}%)만 말하는 것'보다 오차가 ${pct(v.crash.skill)} 줄었습니다(우연 범위 ${pct(v.crash.skillLo)} ~ ${pct(v.crash.skillHi)}).`),
+    el("h3", { class: "sub", text: `급락 위험을 이렇게 예측한 날 뒤에, 실제로 4주 안에 -${v.crash.pct}% 급락이 있었던 비율` }),
+    table(["예측한 위험 수준", { t: "예측 평균", num: 1 }, { t: "실제", num: 1 }, { t: "해당 일수", num: 1 }],
+      v.crash.buckets.map(b => [b.label, b.predicted + "%", el("b", { text: b.actual + "%" }), b.days.toLocaleString("ko-KR") + "일"])),
+    el("h3", { class: "sub", text: "가격대에 닿을 확률 — 예측과 실제 (흔들림 크기의 몇 배 떨어진 가격인지별)" }),
+    table(["거리", { t: "위쪽: 예측", num: 1 }, { t: "위쪽: 실제", num: 1 }, { t: "아래쪽: 예측", num: 1 }, { t: "아래쪽: 실제", num: 1 }],
+      v.touch.map(t => [`4주 예상 흔들림의 ${t.sigma}배`, t.upPredicted + "%", t.upActual + "%", t.downPredicted + "%", t.downActual + "%"])),
+    el("p", { class: "note", text: `검증 방법: 해마다 그 전 해까지의 자료로만 예측을 만들어 그 해 실제와 비교했습니다(${v.days.toLocaleString("ko-KR")}일). ${a.groupName}에 든 항목의 자료를 합쳐 쓰므로, 이 표는 ${a.name} 하나가 아니라 묶음 전체의 성적입니다. 4주 = ${hl}${D}, 예상 흔들림 = 최근 20일과 250일 변동성을 6:4로 섞은 값.` }),
+
+    el("h2", { text: `${a.name}에 대해 실제로 내놓은 예측 기록` }),
+    L && L.total ? [el("p", { class: "note", text: `${L.started}부터 ${L.total}건 기록 · 채점 완료 ${L.scored}건` + (L.scored ? ` · 범위 적중 ${L.inRange}% · 급락 예측 평균 ${L.crashPredicted}% → 실제 ${L.crashActual}%` : ` (예측한 날로부터 ${hl}${D}이 지나야 채점됩니다)`) }),
+      table(["예측한 날", { t: "그날 종가", num: 1 }, { t: "4주 예상 범위", num: 1 }, { t: "급락 위험", num: 1 }, { t: "4주 뒤 실제", num: 1 }, "범위", "급락"], logRows)]
+      : el("p", { class: "note", text: "아직 기록이 없습니다." }),
+    el("p", { class: "note", text: "새 일봉이 생길 때마다 그날의 예측을 한 줄 적고, 한 번 적은 예측은 고치지 않습니다. 4주가 지나면 실제 결과를 옆에 적습니다." }));
 }
 
 /* ---------- 상태 줄 ---------- */
 function renderStatus() {
   const gen = new Date(DATA.generatedAt), ageDays = (Date.now() - gen.getTime()) / 86400000;
   const s = $("status"); s.className = "";
-  put(s, `자동 계산 ${gen.toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · 완성된 일봉(종가) 기준 · 평일 장 마감 뒤 자동 갱신`,
-    ageDays > 4 ? el("span", { class: "stale", text: `  ⚠ 마지막 계산이 ${Math.floor(ageDays)}일 전입니다 — 자동 갱신이 멈췄을 수 있습니다 (연휴가 아니라면).` }) : null);
+  put(s, `자동 계산 ${gen.toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · 완성된 일봉(종가) 기준 · 주식은 평일 장 마감 뒤, 코인은 매일 오전 자동 갱신`,
+    ageDays > 4 ? el("span", { class: "stale", text: `  ⚠ 마지막 계산이 ${Math.floor(ageDays)}일 전입니다 — 자동 갱신이 멈췄을 수 있습니다.` }) : null);
 }
 
 /* ---------- 화면 전환: 상황판 ↔ 항목 상세 ---------- */
@@ -535,7 +554,7 @@ function go(id) {
 let showSeq = 0;
 async function show(id) {
   const item = ITEMS.get(id), seq = ++showSeq;
-  if (!item || !item.state) {                    // 상황판
+  if (!item || item.close == null) {             // 상황판
     CUR = ""; A = null;
     $("detail").hidden = true; $("priceBox").hidden = true; $("board").hidden = false;
     renderBoard(); return;

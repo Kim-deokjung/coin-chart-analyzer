@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 /* ============================================================
-   market-scan.js — 지수·종목 자동 분석 (국내 지수·종목, 해외 지수·종목)
+   market-scan.js — 지수·종목·코인 자동 분석 (국내/해외 지수·종목, 코인)
 
    GitHub Actions가 정해진 주기로 이 스크립트를 실행하고, 결과를
    market/ 폴더에 남긴다. 웹페이지(market.html)는 그 파일을 읽어 보여준다.
-     market/index.json   전체 상황판(목록 한 줄 요약)
-     market/<id>.json    지수·종목 하나의 상세 분석
+     market/index.json      전체 상황판(목록 한 줄 요약) + 예측 검증 결과
+     market/<id>.json       항목 하나의 상세 분석
+     market/log/<id>.json   그 항목에 대해 매일 내놓은 예측과, 나중에 채점한 결과
 
    무엇을 분석할지는 watchlist.json 에 적는다.
 
    하는 일
-   1) 일봉 전체를 받는다 (국내: 네이버 금융 / 해외: 야후 파이낸스)
-   2) 코인 분석기와 같은 규칙(core.js)으로 추세·가격대·보조지표를 계산한다
-   3) 같은 규칙을 과거 전체에 하루씩 적용해 "이 판정이 과거에 어땠는지"
-      성적표를 만든다 — 판정만 보여주고 검증을 빼면 믿을 근거가 없다
+   1) 일봉 전체를 받는다 (국내: 네이버 금융 / 해외: 야후 파이낸스 / 코인: 바이낸스)
+   2) 차트 읽기 — 코인 분석기와 같은 규칙(core.js)으로 추세·가격대·보조지표를 계산한다
+   3) 앞으로 2~4주 예측 — 예상 범위, 가격대 도달 확률, 급락 위험, 조건 신호 (forecast.js)
+      방향(오를지 내릴지)은 검증에서 맞히지 못했으므로 내지 않는다
+   4) 예측을 기록해 두고, 기한이 지나면 실제 결과와 대조해 채점한다
 
    조회 전용이며 주문 기능은 없다. 내용이 그대로면 파일을 건드리지 않는다.
    ============================================================ */
@@ -21,9 +23,12 @@
 const fs = require("fs");
 const path = require("path");
 const { sma, rsi, macd, findPivots, srLevels } = require("./core.js");
+const { featurize, buildModel } = require("./forecast.js");
 
 const WATCH = "watchlist.json";
 const OUT_DIR = "market";
+const LOG_DIR = path.join(OUT_DIR, "log");
+const LOG_TAIL = 30;            // 상세 화면에 보낼 최근 예측 기록 수
 const START = "19900101";       // 이보다 앞선 자료는 받지 않는다
 const CHART_BARS = 180;         // 화면 차트에 보낼 일봉 수
 const MIN_BARS = 400;           // 이보다 짧으면 분석하지 않는다 (주봉 60개가 필요하다)
@@ -92,10 +97,38 @@ async function fetchYahoo(code) {
   return rows;
 }
 
+/* 코인 — 바이낸스 현물(USDT 가격). 하루의 경계는 UTC 0시(한국시간 오전 9시)이고 주말에도 거래된다. */
+async function fetchBinance(code) {
+  const hosts = ["https://data-api.binance.vision", "https://api.binance.com"];   // 앞의 것이 공개 시세 전용 주소
+  const rows = []; let start = Date.UTC(2017, 0, 1), host = 0;
+  for (let page = 0; page < 20; page++) {
+    let batch;
+    try { batch = JSON.parse(await getText(`${hosts[host]}/api/v3/klines?symbol=${encodeURIComponent(code)}&interval=1d&startTime=${start}&limit=1000`, 2)); }
+    catch (e) { if (host === 0) { host = 1; page--; continue; } throw e; }
+    if (!Array.isArray(batch)) throw new Error("바이낸스 응답 형식이 다름");
+    for (const k of batch) if (k[6] < Date.now())   // 마감 시각이 지난(완성된) 봉만
+      rows.push({ date: new Date(k[0]).toISOString().slice(0, 10).replace(/-/g, ""), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] });
+    if (batch.length < 1000) break;
+    start = batch[batch.length - 1][0] + 86400000;
+    await sleep(150);
+  }
+  return rows;
+}
+
 const SOURCES = {
   naver: { fetch: fetchNaver, label: "네이버 금융" },
   yahoo: { fetch: fetchYahoo, label: "야후 파이낸스" },
+  binance: { fetch: fetchBinance, label: "바이낸스 현물(USDT)" },
 };
+
+// 시험용: CACHE_DIR 을 주면 받은 시세를 그 폴더에 두고 다음 실행 때 다시 쓴다 (자동 실행에서는 쓰지 않는다)
+async function fetchRows(source, code) {
+  const dir = process.env.CACHE_DIR, file = dir && path.join(dir, `${source}-${code.replace(/[^A-Za-z0-9]+/g, "_")}.json`);
+  if (file && fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, "utf8"));
+  const rows = await SOURCES[source].fetch(code);
+  if (file) { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, JSON.stringify(rows)); }
+  return rows;
+}
 
 /* 받은 자료가 온전한지 확인하고 다듬는다.
    이상하면 조용히 틀린 분석을 내느니 실패하거나, 화면에 경고를 남기는 편이 낫다. */
@@ -162,7 +195,8 @@ function buildWeeks(days) {
 
 /* ---------- 추세 판정 (index.html 의 judgeTrend 와 같은 규칙) ----------
    이평선 배열(종가·MA20·MA60)과 고점·저점 구조(최근 전환점 2개씩)를 본다.
-   점수 +2 이상 상승, -2 이하 하락, 그 사이 중립. */
+   점수 +2 이상 상승, -2 이하 하락, 그 사이는 혼조(이평선과 고점·저점이 서로 다른 말을 하는 상태).
+   지금 차트가 어떤 모양인지 읽는 것이지, 앞으로의 방향 예측이 아니다. */
 function judgeTrend(cs, P, unit = "일") {   // P(가격 표기 함수)를 주면 근거 문장도 만든다
   if (!cs || cs.length < 30) return { dir: 0, verdict: "판정 불가", reasons: ["캔들 수 부족"] };
   const closes = cs.map(c => c.close);
@@ -189,65 +223,16 @@ function judgeTrend(cs, P, unit = "일") {   // P(가격 표기 함수)를 주�
     }
   }
   const dir = score >= 2 ? 1 : score <= -2 ? -1 : 0;
-  return { dir, verdict: dir > 0 ? "상승" : dir < 0 ? "하락" : "중립", reasons };
+  return { dir, verdict: dir > 0 ? "상승" : dir < 0 ? "하락" : "혼조", reasons };
 }
 
-// t번째 날 종가 시점에 알 수 있는 자료만으로 내린 종합 판정. +1 상승 우위 / 0 중립 / -1 하락 우위
-// 주봉 3 : 일봉 2 가중. 그 주가 아직 안 끝났으면 그날까지의 일봉으로 만든 주봉을 쓴다(미래 참조 없음).
+// 마지막 날 기준의 일봉 250개와 주봉 120개. 그 주가 아직 안 끝났으면 그날까지의 일봉으로 만든 주봉을 쓴다.
 function viewAt(days, wk, t) {
   const d = days.slice(Math.max(0, t - 249), t + 1);
   const wi = wk.weekOfDay[t];
   const w = wk.full.slice(Math.max(0, wi - 119), wi);
   w.push(aggregate(days, wk.start[wi], t));
   return { d, w };
-}
-function stateAt(days, wk, t) {
-  const { d, w } = viewAt(days, wk, t);
-  const bias = judgeTrend(w).dir * 3 + judgeTrend(d).dir * 2;
-  return bias >= 3 ? 1 : bias <= -3 ? -1 : 0;
-}
-
-/* ---------- 성적표: 같은 규칙을 과거 전체에 하루씩 적용 ---------- */
-function trackRecord(days, states, first, costPct) {
-  const n = days.length, close = days.map(c => c.close), cost = costPct / 100;
-  if (n - first < 500) return null;        // 2년치도 안 되면 성적표를 만들지 않는다
-  // (1) 판정별로 그 뒤 20거래일 동안 가격이 어떻게 됐나
-  const FWD = 20, by = { "1": [], "0": [], "-1": [] }, all = [];
-  for (let t = first; t + FWD < n; t++) { const r = (close[t + FWD] / close[t] - 1) * 100; by[states[t]].push(r); all.push(r); }
-  const stat = a => a.length ? { days: a.length, avg: round(a.reduce((x, y) => x + y, 0) / a.length), up: round(a.filter(x => x > 0).length / a.length * 100, 1) } : { days: 0, avg: null, up: null };
-  const forward = { horizon: FWD, bull: stat(by["1"]), flat: stat(by["0"]), bear: stat(by["-1"]), all: stat(all) };
-
-  // (2) 판정을 따라 매매했다면. 판정은 종가에 나오므로 "다음 거래일 종가"에 사고판다고 가정한다(하루 늦게 반응).
-  //     hold = 계속 보유 / bull = 상승 우위일 때만 보유 / avoid = 하락 우위일 때만 현금
-  const rules = { hold: () => 1, bull: s => (s === 1 ? 1 : 0), avoid: s => (s === -1 ? 0 : 1) };
-  function simulate(from) {
-    const out = {}; const years = (Date.parse(iso(days[n - 1].date)) - Date.parse(iso(days[from].date))) / (365.25 * 86400000);
-    for (const [key, want] of Object.entries(rules)) {
-      let eq = 100, peak = 100, mdd = 0, pos = key === "hold" ? 1 : 0, trades = 0, inDays = 0;
-      const curve = [];
-      for (let t = from + 1; t < n; t++) {
-        eq *= 1 + pos * (close[t] / close[t - 1] - 1);          // 오늘 수익은 어제까지 정해진 포지션으로
-        const target = want(states[t - 1]);                      // 어제 종가 판정 → 오늘 종가에 매매
-        if (target !== pos) { eq *= 1 - cost; pos = target; trades++; }
-        if (pos) inDays++;
-        if (eq > peak) peak = eq; const dd = (eq / peak - 1) * 100; if (dd < mdd) mdd = dd;
-        if (t === n - 1 || days[t].date.slice(0, 6) !== days[t + 1].date.slice(0, 6)) curve.push(+eq.toPrecision(4));  // 월말 값
-      }
-      out[key] = { cagr: round((Math.pow(eq / 100, 1 / years) - 1) * 100, 1), mdd: round(mdd, 1), trades, inMarket: round(inDays / (n - 1 - from) * 100, 0), final: +eq.toPrecision(4), curve };
-    }
-    const months = []; for (let t = from + 1; t < n; t++) if (t === n - 1 || days[t].date.slice(0, 6) !== days[t + 1].date.slice(0, 6)) months.push(iso(days[t].date));
-    return { from: iso(days[from].date), to: iso(days[n - 1].date), years: round(years, 1), months, ...out };
-  }
-  const full = simulate(first);
-  // 최근 10년 — 전체 기간이 12년이 안 되면 따로 볼 의미가 없어 생략한다
-  let recent = null;
-  if (full.years >= 12) {
-    const tenYearsAgo = String(+days[n - 1].date.slice(0, 4) - 10) + days[n - 1].date.slice(4);
-    recent = simulate(Math.max(first, days.findIndex(c => c.date >= tenYearsAgo)));
-    for (const k of Object.keys(rules)) delete recent[k].curve;   // 곡선은 전체 기간만 그린다
-    delete recent.months;
-  }
-  return { forward, full, recent, cost: costPct };
 }
 
 /* ---------- 다이버전스 (가격과 RSI의 엇갈림) ---------- */
@@ -262,36 +247,29 @@ function divergence(cs, r, P) {
   return out;
 }
 
-/* ---------- 지수·종목 하나 분석 ---------- */
-function analyze(meta, days, warnings) {
+/* ---------- 항목 하나 분석 ----------
+   f = forecast.js 의 featurize 결과, model = 그 묶음의 예측 모델(없으면 null), log = 이 항목의 예측 기록 */
+function analyze(meta, days, warnings, f, model, log) {
   const P = mkFmt(meta.dp), rp = x => round(x, Math.max(meta.dp, 2));
   const n = days.length, i = n - 1, close = days.map(c => c.close), price = close[i];
   const wk = buildWeeks(days);
+  const dayWord = meta.year === 365 ? "일" : "거래일";      // 코인은 주말에도 거래되므로 '거래일'이 아니라 '일'
 
-  // 과거 전체의 종합 판정 (주봉 60개가 쌓인 뒤부터)
-  const w60 = days.findIndex((_, t) => wk.weekOfDay[t] >= 60);
-  const first = Math.max(300, w60 < 0 ? n - 1 : w60);
-  const states = new Array(n).fill(0);
-  for (let t = first; t < n; t++) states[t] = stateAt(days, wk, t);
-
-  // 현재 판정과 그 근거
+  // 지금 차트의 모양 (주봉·일봉)
   const { d, w } = viewAt(days, wk, i);
   const tW = judgeTrend(w, P, "주"), tD = judgeTrend(d, P, "일");
-  const state = states[i];
-  let since = i; while (since > first && states[since - 1] === state) since--;
-  const stateName = s => (s > 0 ? "상승 우위" : s < 0 ? "하락 우위" : "중립");
 
   // 수익률·위치
   const ret = k => round((price / close[i - k] - 1) * 100);
   const lastYear = String(+days[i].date.slice(0, 4) - 1);
   const prevYearEnd = [...days].reverse().find(c => c.date.startsWith(lastYear));
-  const yr = days.slice(-250);
+  const yr = days.slice(-meta.year);
   const hi52 = yr.reduce((a, c) => (c.high > a.high ? c : a)), lo52 = yr.reduce((a, c) => (c.low < a.low ? c : a));
 
   // 변동성 — 하루 등락폭(절대값)의 20일 평균을 지난 5년 평균과 비교
   const absChg = close.map((c, k) => (k ? Math.abs(c / close[k - 1] - 1) * 100 : 0));
   const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
-  const vol20 = Math.max(mean(absChg.slice(-20)), 0.01), vol5y = Math.max(mean(absChg.slice(-1250)), 0.01);
+  const vol20 = Math.max(mean(absChg.slice(-20)), 0.01), vol5y = Math.max(mean(absChg.slice(-5 * meta.year)), 0.01);
 
   // 핵심 가격대 (최근 200일 전환점 군집)
   const cs200 = days.slice(-200);
@@ -305,10 +283,28 @@ function analyze(meta, days, warnings) {
     : first ? `최근 60일 ${isHi ? "최고가" : "최저가"} (뚜렷한 전환점 없음)`
     : fallbackHiLo ? `최근 60일 ${isHi ? "최고가" : "최저가"}` : "박스폭만큼 측정 이동 (전환점 없음)";
   const m20 = sma(close, 20), m60 = sma(close, 60), m120 = sma(close, 120);
+
+  // 앞으로 2~4주 예측
+  const fc = model ? model.predict(f, { r2: R2, r1: R1, s1: S1, s2: S2 }) : null;
+  let forecast = null;
+  if (fc) {
+    const [hs, hl] = model.horizons, at = x => rp(price * (1 + x / 100));
+    const band = r => ({ lo: r.lo, hi: r.hi, loPrice: at(r.lo), hiPrice: at(r.hi) });
+    forecast = {
+      horizons: { short: hs, long: hl }, sigma: fc.sigma, volRatio: fc.volRatio,
+      short: band(fc.range10), long: band(fc.range20),
+      crash: { ...fc.crash, price: at(-fc.crash.pct), ratio: round(fc.crash.prob / Math.max(fc.crash.base, 0.1), 1) },
+      baseline: model.baseline,
+      signals: model.signals.map(sg => ({ ...sg, active: fc.signals.includes(sg.key) })),
+      validation: model.validation,
+    };
+  }
+
   const level = (key, name, p, source) => {
     const dist = (p / price - 1) * 100;
     const near = [["20일 평균", m20[i]], ["60일 평균", m60[i]], ["120일 평균", m120[i]]].filter(([, v]) => v != null && Math.abs(v - p) / p < 0.012).map(([nm]) => nm);
-    return { key, name, price: rp(p), dist: round(dist), source: source + (near.length ? ` · ${near.join("·")}과 겹침` : ""), volUnits: round(Math.abs(dist) / vol20, 1) };
+    return { key, name, price: rp(p), dist: round(dist), source: source + (near.length ? ` · ${near.join("·")}과 겹침` : ""), volUnits: round(Math.abs(dist) / vol20, 1),
+      reach: fc ? fc.reach[key] : null };     // 4주 안에 이 가격에 닿을 확률(%)
   };
   const levels = [
     level("r2", "저항 2", R2, src(r2, hi60 > R1 * 1.005, true, false)),
@@ -319,7 +315,7 @@ function analyze(meta, days, warnings) {
 
   // 보조지표
   const r = rsi(close), rw = rsi(wk.full.map(c => c.close)), m = macd(close);
-  const rv = r[i], rsiZone = rv >= 70 ? "과열권" : rv <= 30 ? "침체권" : rv >= 50 ? "중립 상단" : "중립 하단";
+  const rv = r[i], rsiZone = rv >= 70 ? "과열권" : rv <= 30 ? "침체권" : rv >= 50 ? "중간 위쪽" : "중간 아래쪽";
   let cross = null;
   for (let b = 0; b < 60 && i - b - 1 >= 0; b++) {
     const a = i - b, p = a - 1;
@@ -332,7 +328,7 @@ function analyze(meta, days, warnings) {
   const indicators = [
     `RSI(14) 일봉 ${rv.toFixed(1)} — ${rsiZone}` + (rwLast != null ? ` · 주봉 ${rwLast.toFixed(1)}` : ""),
     `MACD ${m.line[i] > m.sig[i] ? "시그널선 위 — 상승 모멘텀" : "시그널선 아래 — 하락 모멘텀"}${m.line[i] < 0 ? " (단, 0선 아래)" : ""}` +
-      (cross ? ` · ${cross.date} ${cross.type}(${cross.ago}거래일 전)` : "") +
+      (cross ? ` · ${cross.date} ${cross.type}(${cross.ago}${dayWord} 전)` : "") +
       (m.hist[i - 1] != null ? ` · 히스토그램 ${m.hist[i] > m.hist[i - 1] ? "증가" : "감소"}` : ""),
     volRatio == null ? "거래량 자료 없음 (이 지수는 거래량이 제공되지 않습니다)"
       : `거래량 20일 평균의 ${volRatio.toFixed(2)}배${volRatio >= 1.5 ? " — 크게 실림" : volRatio <= 0.6 ? " — 한산함" : " — 평균 수준"}`,
@@ -342,7 +338,6 @@ function analyze(meta, days, warnings) {
   // 시나리오와 손익비
   const rrNow = S1 < price && R1 > price ? (R1 - price) / (price - S1) : null;
   const scenarios = {
-    favored: state > 0 ? "bull" : state < 0 ? "bear" : "flat",
     bull: { trigger: rp(R1), target: rp(R2), invalid: rp(S1), rr: round((R2 - R1) / (R1 - S1)) },
     bear: { trigger: rp(S1), target: rp(S2), invalid: rp(R1), rr: round((S1 - S2) / (R1 - S1)) },
     flat: { low: rp(S1), high: rp(R1) },
@@ -355,35 +350,66 @@ function analyze(meta, days, warnings) {
     dates: days.slice(from).map(c => iso(c.date)),
     ohlc: days.slice(from).map(c => [rp(c.open), rp(c.high), rp(c.low), rp(c.close)]),
     ma20: m20.slice(from).map(v => rp(v)), ma60: m60.slice(from).map(v => rp(v)), ma120: m120.slice(from).map(v => rp(v)),
-    states: states.slice(from),
   };
 
   return {
     id: meta.id, name: meta.name, code: meta.code, group: meta.group, groupName: meta.groupName, kind: meta.kind,
-    market: meta.market || null, dp: meta.dp, unit: meta.unit || "", source: SOURCES[meta.source].label,
+    market: meta.market || null, dp: meta.dp, unit: meta.unit || "", source: SOURCES[meta.source].label, dayWord,
     date: iso(days[i].date), close: rp(price), bars: n, firstDate: iso(days[0].date),
     change: { d1: ret(1), d1pt: rp(price - close[i - 1]), d5: ret(5), d20: ret(20), d60: ret(60),
       ytd: prevYearEnd ? round((price / prevYearEnd.close - 1) * 100) : null },
     range52: { high: rp(hi52.high), highDate: iso(hi52.date), low: rp(lo52.low), lowDate: iso(lo52.date), fromHigh: round((price / hi52.high - 1) * 100), fromLow: round((price / lo52.low - 1) * 100) },
     volatility: { avgAbs20: round(vol20), avgAbs5y: round(vol5y), ratio: round(vol20 / vol5y, 1) },
-    state: { value: state, name: stateName(state), since: iso(days[since].date), days: i - since + 1,
-      prev: since > first ? stateName(states[since - 1]) : null },
-    keyLine: state > 0 ? `지지 1 ${P(S1)} 사수 여부` : state < 0 ? `저항 1 ${P(R1)} 회복 여부` : `${P(S1)} ~ ${P(R1)} 박스 이탈 방향`,
     trend: { week: { verdict: tW.verdict, reasons: tW.reasons }, day: { verdict: tD.verdict, reasons: tD.reasons } },
-    levels, indicators, scenarios, chart, warnings,
-    record: trackRecord(days, states, first, meta.cost),
+    forecast, levels, indicators, scenarios, chart, warnings,
+    log: log ? { started: log.entries.length ? log.entries[0].d : null, total: log.entries.length, ...scoreOf(log.entries), recent: log.entries.slice(-LOG_TAIL) } : null,
   };
+}
+
+/* ---------- 예측 기록과 채점 ----------
+   새 일봉이 생긴 날마다 그날의 예측을 한 줄 적어 둔다. 한 번 적은 예측은 고치지 않는다.
+   기한(4주)이 지나면 실제 결과를 옆에 적는다 — 이것이 "지나고 나서 끼워 맞춘 것이 아닌" 성적표가 된다. */
+function updateLog(id, days, forecast) {
+  const file = path.join(LOG_DIR, id + ".json");
+  const prev = readJson(file), entries = prev && Array.isArray(prev.entries) ? prev.entries : [];
+  const at = new Map(days.map((c, k) => [iso(c.date), k])), n = days.length;
+  let dirty = false;
+  for (const e of entries) {                      // 기한이 지난 예측 채점
+    if (e.end != null) continue;
+    const k = at.get(e.d);
+    if (k == null || k + e.h > n - 1) continue;
+    let mn = Infinity; for (let j = k + 1; j <= k + e.h; j++) if (days[j].low < mn) mn = days[j].low;
+    e.end = round((days[k + e.h].close / days[k].close - 1) * 100); e.min = round((mn / days[k].close - 1) * 100);
+    e.in = e.end >= e.lo && e.end <= e.hi; e.crash = e.min <= -e.k;
+    dirty = true;
+  }
+  const today = iso(days[n - 1].date);
+  if (forecast && (!entries.length || entries[entries.length - 1].d < today)) {
+    entries.push({ d: today, c: days[n - 1].close, h: forecast.horizons.long, lo: forecast.long.lo, hi: forecast.long.hi,
+      k: forecast.crash.pct, p: forecast.crash.prob, b: forecast.crash.base, sig: forecast.signals.filter(s => s.active).map(s => s.key) });
+    dirty = true;
+  }
+  if (dirty) { fs.mkdirSync(LOG_DIR, { recursive: true }); fs.writeFileSync(file, JSON.stringify({ id, entries }) + "\n"); }
+  return { entries, dirty };
+}
+// 채점된 예측의 성적: 범위 적중률(목표 80%), 급락 확률 예측의 평균과 실제 빈도, 오차(낮을수록 좋음)와 '평소 빈도만 말했을 때'의 오차
+function scoreOf(entries) {
+  const s = entries.filter(e => e.end != null);
+  if (!s.length) return { scored: 0 };
+  const avg = f => s.reduce((a, e) => a + f(e), 0) / s.length;
+  return { scored: s.length, inRange: round(avg(e => (e.in ? 1 : 0)) * 100, 1), crashPredicted: round(avg(e => e.p), 1), crashActual: round(avg(e => (e.crash ? 1 : 0)) * 100, 1),
+    brier: round(avg(e => (e.p / 100 - (e.crash ? 1 : 0)) ** 2), 4), brierBase: round(avg(e => (e.b / 100 - (e.crash ? 1 : 0)) ** 2), 4) };
 }
 
 // 상황판 한 줄 요약
 function summarize(a) {
-  const p = a.record && (a.record.recent || a.record.full);
+  const f = a.forecast;
   return {
     id: a.id, name: a.name, code: a.code, market: a.market, dp: a.dp, unit: a.unit,
     date: a.date, close: a.close, d1: a.change.d1, d5: a.change.d5, d20: a.change.d20, ytd: a.change.ytd, fromHigh: a.range52.fromHigh,
-    state: a.state, week: a.trend.week.verdict, day: a.trend.day.verdict,
-    rec: p ? { span: a.record.recent ? "최근 10년" : `${p.years}년`, hold: p.hold.cagr, bull: p.bull.cagr, avoid: p.avoid.cagr,
-      holdMdd: p.hold.mdd, bullMdd: p.bull.mdd, avoidMdd: p.avoid.mdd } : null,
+    week: a.trend.week.verdict, day: a.trend.day.verdict,
+    fc: f ? { lo: f.long.lo, hi: f.long.hi, loPrice: f.long.loPrice, hiPrice: f.long.hiPrice, crash: f.crash.prob, base: f.crash.base, ratio: f.crash.ratio, pass: f.crash.pass,
+      volRatio: f.volRatio, signals: f.signals.filter(s => s.active).map(s => ({ key: s.key, name: s.name, pass: s.pass, excess: s.enough ? s.excess : null })) } : null,
     warn: a.warnings.length,
   };
 }
@@ -399,63 +425,95 @@ const safeId = s => s.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
   const only = process.env.ONLY ? process.env.ONLY.split(",") : null;   // 시험용: ONLY=kr-index,kr-stock
   const indexFile = path.join(OUT_DIR, "index.json");
   const prevIndex = readJson(indexFile);
+  const prevGroup = key => ((prevIndex && prevIndex.groups) || []).find(g => g.key === key);
   const prevItem = id => { for (const g of (prevIndex && prevIndex.groups) || []) for (const it of g.items) if (it.id === id) return it; return null; };
 
   const out = { generatedAt: new Date().toISOString(),
-    note: "규칙 기반 계산이며 매매 추천이 아닙니다. 지수는 배당을 뺀 가격 지수, 종목은 배당을 뺀 수정주가 기준입니다.", groups: [] };
-  const seen = new Set(), failed = [], lines = [];
+    note: "규칙 기반 계산이며 매매 추천이 아닙니다. 지수는 배당을 뺀 가격 지수, 종목은 배당을 뺀 수정주가, 코인은 바이낸스 USDT 가격 기준입니다.", groups: [] };
+  const seen = new Set(), failed = [], lines = [], allEntries = [];
   let ok = 0, changed = 0;
 
   for (const g of watch.groups) {
-    const group = { key: g.key, name: g.name, kind: g.kind, source: SOURCES[g.source] ? SOURCES[g.source].label : g.source, unit: g.unit || "", cost: g.cost, items: [] };
+    const year = g.year || 250, horizons = year === 365 ? [14, 28] : [10, 20], crashPct = g.crash || (g.kind === "index" ? 10 : 15);
+    const metas = g.items.map(it => ({ ...it, id: it.id || safeId(it.code), group: g.key, groupName: g.name, kind: g.kind, source: g.source,
+      dp: it.dp != null ? it.dp : g.dp, unit: it.unit != null ? it.unit : (g.unit || ""), year }));
+    for (const meta of metas) { if (seen.has(meta.id)) throw new Error(`${WATCH}: id "${meta.id}" 가 두 번 나옵니다`); seen.add(meta.id); }
+    if (only && !only.includes(g.key)) { const p = prevGroup(g.key); if (p) out.groups.push(p); continue; }
+    const group = { key: g.key, name: g.name, kind: g.kind, source: SOURCES[g.source] ? SOURCES[g.source].label : g.source, unit: g.unit || "",
+      dayWord: year === 365 ? "일" : "거래일", horizons, crashPct, model: null, score: { scored: 0 }, items: [] };
     out.groups.push(group);
-    for (const it of g.items) {
-      const meta = { ...it, id: it.id || safeId(it.code), group: g.key, groupName: g.name, kind: g.kind, source: g.source,
-        dp: it.dp != null ? it.dp : g.dp, unit: it.unit != null ? it.unit : (g.unit || ""), cost: g.cost };
-      if (seen.has(meta.id)) throw new Error(`${WATCH}: id "${meta.id}" 가 두 번 나옵니다`);
-      seen.add(meta.id);
-      const file = path.join(OUT_DIR, meta.id + ".json");
-      if (only && !only.includes(g.key)) { const p = prevItem(meta.id); if (p) group.items.push(p); continue; }
+
+    // 1) 묶음의 시세를 모두 받는다
+    const loaded = new Map();
+    for (const meta of metas) {
       try {
         if (!SOURCES[g.source]) throw new Error(`알 수 없는 source "${g.source}"`);
-        const { rows, warnings } = clean(meta, await SOURCES[g.source].fetch(meta.code));
-        const a = analyze(meta, rows, warnings);
+        const { rows, warnings } = clean(meta, await fetchRows(g.source, meta.code));
+        loaded.set(meta.id, { rows, warnings, f: featurize(rows, year, horizons) });
+      } catch (e) { loaded.set(meta.id, { error: e.message }); }
+      if (!process.env.CACHE_DIR) await sleep(250);
+    }
+    // 2) 묶음 전체의 과거로 예측 모델을 만들고 검증한다 (같은 묶음은 자료를 합쳐 쓴다)
+    const feats = [...loaded.values()].filter(x => x.f).map(x => x.f);
+    const model = buildModel(feats, crashPct);
+    if (model) {
+      group.model = { validation: model.validation, signals: model.signals, baseline: model.baseline };
+      const v = model.validation;
+      console.log(`[${g.name}] 검증 ${v.from}~${v.to} · 급락(-${crashPct}%) 예측 개선 ${pct(v.crash.skill)} [${pct(v.crash.skillLo)} ~ ${pct(v.crash.skillHi)}] ${v.crash.pass ? "통과" : "미통과"} · 범위 포함률 ${v.range.cover20}%`);
+    } else console.log(`[${g.name}] 자료가 부족해 예측 모델을 만들지 못했습니다`);
+
+    // 3) 항목별 분석 + 예측 기록
+    const groupEntries = [];
+    for (const meta of metas) {
+      const file = path.join(OUT_DIR, meta.id + ".json"), L = loaded.get(meta.id);
+      try {
+        if (L.error) throw new Error(L.error);
+        // 예측 기록을 먼저 갱신한다(오늘 예측을 적으려면 예측값이 필요하므로 분석을 두 번에 나눠 하지 않고, 기록 없이 한 번 계산한 뒤 붙인다)
+        const draft = analyze(meta, L.rows, L.warnings, L.f, model, null);
+        const log = updateLog(meta.id, L.rows, draft.forecast);
+        if (log.dirty) changed++;
+        const a = { ...draft, log: { started: log.entries.length ? log.entries[0].d : null, total: log.entries.length, ...scoreOf(log.entries), recent: log.entries.slice(-LOG_TAIL) } };
+        groupEntries.push(...log.entries); allEntries.push(...log.entries);
         const text = JSON.stringify(a) + "\n";
         if (process.env.FORCE || !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) { fs.writeFileSync(file, text); changed++; }
         group.items.push(summarize(a));
         ok++;
-        const line = `${g.name} | ${a.name} | ${mkFmt(meta.dp)(a.close)} | ${a.date} | ${pct(a.change.d1, 2)} | ${a.state.name} ${a.state.days}거래일째 | 일봉 ${rows.length}개${warnings.length ? " | 경고 " + warnings.length : ""}`;
+        const fcTxt = a.forecast ? `${a.forecast.horizons.long}${a.dayWord} 범위 ${pct(a.forecast.long.lo)} ~ ${pct(a.forecast.long.hi)} | 급락 위험 ${a.forecast.crash.prob}%${a.forecast.crash.pass ? "" : "(미검증)"}` : "예측 없음 | -";
+        const line = `${g.name} | ${a.name} | ${mkFmt(meta.dp)(a.close)} | ${a.date} | ${pct(a.change.d1, 2)} | ${fcTxt} | 일봉 ${L.rows.length}개${L.warnings.length ? " | 경고 " + L.warnings.length : ""}`;
         lines.push(line); console.log(line);
       } catch (e) {
         // 하나가 실패해도 나머지는 계속한다. 직전 결과가 있으면 그대로 두고 "갱신 실패" 표시만 붙인다.
         failed.push(`${meta.name}(${meta.code}): ${e.message}`);
         console.error(`실패 — ${meta.name}(${meta.code}): ${e.message}`);
         const p = prevItem(meta.id);
-        group.items.push(p && fs.existsSync(file) ? { ...p, error: e.message } : { id: meta.id, name: meta.name, code: meta.code, market: meta.market || null, error: e.message });
+        group.items.push(p && p.close != null && fs.existsSync(file) ? { ...p, error: e.message } : { id: meta.id, name: meta.name, code: meta.code, market: meta.market || null, error: e.message });
       }
-      await sleep(250);
     }
+    group.score = { entries: groupEntries.length, ...scoreOf(groupEntries) };
   }
+  // 채점 종합 — ONLY 로 건너뛴 묶음은 직전 값이 그대로 남으므로 전체 합계는 묶음별 원자료가 있을 때만 다시 계산한다
+  if (!only) { const ds = allEntries.map(e => e.d).sort(); out.score = { since: ds[0] || null, entries: allEntries.length, ...scoreOf(allEntries) }; }
+  else out.score = (prevIndex && prevIndex.score) || { since: null, entries: 0, scored: 0 };
 
-  // 목록에서 빠진 종목의 파일은 지운다
+  // 목록에서 빠진 종목의 파일은 지운다 (예측 기록 market/log/ 은 남겨 둔다)
   for (const f of fs.readdirSync(OUT_DIR)) if (f.endsWith(".json") && f !== "index.json" && !seen.has(f.slice(0, -5))) { fs.unlinkSync(path.join(OUT_DIR, f)); changed++; }
 
   // 상황판 내용이 그대로면 파일을 건드리지 않는다 (휴일·장 마감 전에는 커밋이 생기지 않는다)
-  const same = prevIndex && JSON.stringify(prevIndex.groups) === JSON.stringify(out.groups);
+  const same = prevIndex && JSON.stringify(prevIndex.groups) === JSON.stringify(out.groups) && JSON.stringify(prevIndex.score) === JSON.stringify(out.score);
   if (process.env.FORCE || !same || changed) { fs.writeFileSync(indexFile, JSON.stringify(out) + "\n"); console.log(`저장 완료 — 성공 ${ok}개, 바뀐 파일 ${changed}개`); }
   else console.log(`새 일봉 없음 — ${OUT_DIR}/ 그대로 둠 (성공 ${ok}개)`);
 
   if (process.env.GITHUB_ACTIONS) {
-    console.log(`::notice title=지수·종목 분석::성공 ${ok}개 · 실패 ${failed.length}개 · 바뀐 파일 ${changed}개`);
+    console.log(`::notice title=지수·종목·코인 분석::성공 ${ok}개 · 실패 ${failed.length}개 · 바뀐 파일 ${changed}개`);
     failed.slice(0, 8).forEach(f => console.log(`::warning title=갱신 실패::${f}`));
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-      `| 구분 | 이름 | 종가 | 기준일 | 전일비 | 판정 | 자료 |\n|---|---|---|---|---|---|---|\n${lines.map(l => "| " + l.split(" | ").slice(0, 7).join(" | ") + " |").join("\n")}\n` +
+      `| 구분 | 이름 | 종가 | 기준일 | 전일비 | 예상 범위 | 급락 위험 | 자료 |\n|---|---|---|---|---|---|---|---|\n${lines.map(l => "| " + l.split(" | ").slice(0, 8).join(" | ") + " |").join("\n")}\n` +
       (failed.length ? `\n**실패 ${failed.length}개**\n\n${failed.map(f => "- " + f).join("\n")}\n` : ""));
   }
   // 절반 이상 실패하면 조용히 넘어가지 않는다
   if (failed.length && failed.length >= ok) throw new Error(`${failed.length}개 실패 (성공 ${ok}개) — ${failed[0]}`);
 })().catch(e => {
   console.error(`실패: ${e.message}`);
-  if (process.env.GITHUB_ACTIONS) console.log(`::error title=지수·종목 분석 실패::${e.message}`);
+  if (process.env.GITHUB_ACTIONS) console.log(`::error title=지수·종목·코인 분석 실패::${e.message}`);
   process.exit(1);
 });

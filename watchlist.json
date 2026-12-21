@@ -1,14 +1,16 @@
 {
   "_설명": [
-    "분석할 지수·종목 목록입니다. market-scan.js 가 이 파일을 읽습니다.",
-    "종목을 넣고 빼려면 items 에 줄을 추가하거나 지우면 됩니다. 다음 자동 실행 때 반영됩니다.",
-    "국내(source: naver)는 6자리 종목코드, 해외(source: yahoo)는 야후 파이낸스 기호를 code 에 적습니다.",
-    "cost = 성적표에서 가정하는 매매 1회당 비용(%). dp = 가격 소수 자릿수.",
-    "여기 든 종목은 널리 알려진 대형주를 예시로 넣은 것이며 추천이 아닙니다."
+    "분석할 지수·종목·코인 목록입니다. market-scan.js 가 이 파일을 읽습니다.",
+    "항목을 넣고 빼려면 items 에 줄을 추가하거나 지우면 됩니다. 다음 자동 실행 때 반영됩니다.",
+    "국내(source: naver)는 6자리 종목코드, 해외(source: yahoo)는 야후 파이낸스 기호, 코인(source: binance)은 바이낸스 기호(예: BTCUSDT)를 code 에 적습니다.",
+    "crash = 그 묶음에서 '급락'으로 보는 기준(%). 예: 10 이면 4주 안에 -10% 이상 빠지는 일. dp = 가격 소수 자릿수.",
+    "year = 1년의 봉 수(주식 250, 주말에도 거래되는 코인 365). 365 이면 예측 기간을 14일·28일로 잡습니다.",
+    "같은 묶음의 항목은 과거 자료를 합쳐 예측 모델을 만듭니다. 성격이 다른 자산은 다른 묶음에 넣으세요.",
+    "여기 든 항목은 널리 알려진 것을 예시로 넣은 것이며 추천이 아닙니다."
   ],
   "groups": [
     {
-      "key": "kr-index", "name": "국내 지수", "kind": "index", "source": "naver", "dp": 2, "unit": "", "cost": 0.1,
+      "key": "kr-index", "name": "국내 지수", "kind": "index", "source": "naver", "dp": 2, "unit": "", "crash": 10, "year": 250,
       "items": [
         { "code": "KOSPI", "name": "코스피" },
         { "code": "KOSDAQ", "name": "코스닥" },
@@ -16,7 +18,7 @@
       ]
     },
     {
-      "key": "kr-stock", "name": "국내 종목", "kind": "stock", "source": "naver", "dp": 0, "unit": "원", "cost": 0.15,
+      "key": "kr-stock", "name": "국내 종목", "kind": "stock", "source": "naver", "dp": 0, "unit": "원", "crash": 15, "year": 250,
       "items": [
         { "code": "005930", "name": "삼성전자" },
         { "code": "000660", "name": "SK하이닉스" },
@@ -31,7 +33,7 @@
       ]
     },
     {
-      "key": "world-index", "name": "해외 지수", "kind": "index", "source": "yahoo", "dp": 2, "unit": "", "cost": 0.1,
+      "key": "world-index", "name": "해외 지수", "kind": "index", "source": "yahoo", "dp": 2, "unit": "", "crash": 10, "year": 250,
       "items": [
         { "code": "^GSPC", "id": "SPX", "name": "S&P 500", "market": "미국" },
         { "code": "^NDX", "id": "NDX", "name": "나스닥 100", "market": "미국" },
@@ -44,7 +46,7 @@
       ]
     },
     {
-      "key": "world-stock", "name": "해외 종목", "kind": "stock", "source": "yahoo", "dp": 2, "unit": "$", "cost": 0.15,
+      "key": "world-stock", "name": "해외 종목", "kind": "stock", "source": "yahoo", "dp": 2, "unit": "$", "crash": 15, "year": 250,
       "items": [
         { "code": "AAPL", "name": "애플", "market": "미국" },
         { "code": "MSFT", "name": "마이크로소프트", "market": "미국" },
@@ -56,6 +58,19 @@
         { "code": "AVGO", "name": "브로드컴", "market": "미국" },
         { "code": "TSM", "name": "TSMC (미국 상장)", "market": "미국" },
         { "code": "NFLX", "name": "넷플릭스", "market": "미국" }
+      ]
+    },
+    {
+      "key": "crypto", "name": "코인", "kind": "coin", "source": "binance", "dp": 2, "unit": "$", "crash": 25, "year": 365,
+      "items": [
+        { "code": "BTCUSDT", "id": "BTC", "name": "비트코인", "dp": 0 },
+        { "code": "ETHUSDT", "id": "ETH", "name": "이더리움" },
+        { "code": "XRPUSDT", "id": "XRP", "name": "리플(XRP)", "dp": 4 },
+        { "code": "BNBUSDT", "id": "BNB", "name": "BNB" },
+        { "code": "SOLUSDT", "id": "SOL", "name": "솔라나" },
+        { "code": "DOGEUSDT", "id": "DOGE", "name": "도지코인", "dp": 5 },
+        { "code": "ADAUSDT", "id": "ADA", "name": "에이다", "dp": 4 },
+        { "code": "LTCUSDT", "id": "LTC", "name": "라이트코인" }
       ]
     }
   ]
