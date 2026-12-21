@@ -1,6 +1,6 @@
-name: 지수·종목 분석
+name: 지수·종목·코인 분석
 
-# watchlist.json 에 적힌 지수·종목의 일봉을 받아 분석 결과를 market/ 폴더에 남긴다.
+# watchlist.json 에 적힌 지수·종목·코인의 일봉을 받아 분석·예측 결과를 market/ 폴더에 남긴다.
 # 조회 전용이며 주문 기능은 없다. 새 일봉이 없으면(휴일·이미 반영됨) 아무것도 바꾸지 않고 끝난다.
 on:
   schedule:
@@ -8,10 +8,13 @@ on:
     # 한국 장 마감(15:30) 뒤와 미국 장 마감(한국시간 새벽 6시쯤) 뒤를 모두 지난다.
     # GitHub 예약 실행은 밀리거나 빠질 수 있어 여러 번 시도하게 둔다 — 한 번만 성공하면 된다.
     - cron: "23 7-23/2 * * 1-5"
+    # 매일 UTC 01:23 (한국시간 오전 10:23) — 코인 일봉은 UTC 0시에 끝나고 주말에도 생긴다.
+    - cron: "23 1 * * *"
   workflow_dispatch:        # 저장소 Actions 탭에서 수동 실행도 가능
   push:                     # 분석 코드나 목록이 바뀌면 바로 한 번 돌려 본다
     paths:
       - market-scan.js
+      - forecast.js
       - watchlist.json
       - core.js
       - .github/workflows/market-scan.yml
@@ -47,7 +50,7 @@ jobs:
           fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "지수·종목 분석 $(date -u '+%Y-%m-%d %H:%M UTC')"
+          git commit -m "지수·종목·코인 분석 $(date -u '+%Y-%m-%d %H:%M UTC')"
           # 코인 자동 스캔이 그사이 먼저 올렸을 수 있으니 받아서 얹은 뒤 올린다
           git pull --rebase origin main
           git push
