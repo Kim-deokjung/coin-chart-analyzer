@@ -7,6 +7,7 @@
      market/index.json      전체 상황판(목록 한 줄 요약) + 예측 검증 결과
      market/<id>.json       항목 하나의 상세 분석
      market/log/<id>.json   그 항목에 대해 매일 내놓은 예측과, 나중에 채점한 결과
+     market/practice.json   차트 연습장(practice.html)이 읽는 일봉 원자료 (계산은 화면에서 한다)
 
    무엇을 분석할지는 watchlist.json 에 적는다.
 
@@ -32,6 +33,10 @@ const LOG_TAIL = 30;            // 상세 화면에 보낼 최근 예측 기록 
 const START = "19900101";       // 이보다 앞선 자료는 받지 않는다
 const CHART_BARS = 180;         // 화면 차트에 보낼 일봉 수
 const MIN_BARS = 400;           // 이보다 짧으면 분석하지 않는다 (주봉 60개가 필요하다)
+// 차트 연습장(practice.html)에 보낼 일봉. 목록의 id 는 watchlist.json 에 있어야 하고, 없는 것은 건너뛴다.
+const PRACTICE_FILE = "practice.json";
+const PRACTICE_IDS = ["KOSPI", "SPX", "NDX", "BTC", "ETH"];
+const PRACTICE_BARS = 380;      // 1년(250봉)을 보여 주면서 120일 평균까지 계산할 수 있는 길이
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* ---------- 표기 ---------- */
@@ -430,7 +435,7 @@ const safeId = s => s.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
 
   const out = { generatedAt: new Date().toISOString(),
     note: "규칙 기반 계산이며 매매 추천이 아닙니다. 지수는 배당을 뺀 가격 지수, 종목은 배당을 뺀 수정주가, 코인은 바이낸스 USDT 가격 기준입니다.", groups: [] };
-  const seen = new Set(), failed = [], lines = [], allEntries = [];
+  const seen = new Set(), failed = [], lines = [], allEntries = [], practice = new Map();
   let ok = 0, changed = 0;
 
   for (const g of watch.groups) {
@@ -450,6 +455,8 @@ const safeId = s => s.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
         if (!SOURCES[g.source]) throw new Error(`알 수 없는 source "${g.source}"`);
         const { rows, warnings } = clean(meta, await fetchRows(g.source, meta.code));
         loaded.set(meta.id, { rows, warnings, f: featurize(rows, year, horizons) });
+        if (PRACTICE_IDS.includes(meta.id)) practice.set(meta.id, { id: meta.id, name: meta.name, group: g.name, source: SOURCES[g.source].label, unit: meta.unit, dp: meta.dp,
+          rows: rows.slice(-PRACTICE_BARS).map(c => [iso(c.date), round(c.open, meta.dp), round(c.high, meta.dp), round(c.low, meta.dp), round(c.close, meta.dp), +(+c.volume).toPrecision(4)]) });
       } catch (e) { loaded.set(meta.id, { error: e.message }); }
       if (!process.env.CACHE_DIR) await sleep(250);
     }
@@ -495,8 +502,16 @@ const safeId = s => s.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
   if (!only) { const ds = allEntries.map(e => e.d).sort(); out.score = { since: ds[0] || null, entries: allEntries.length, ...scoreOf(allEntries) }; }
   else out.score = (prevIndex && prevIndex.score) || { since: null, entries: 0, scored: 0 };
 
+  // 차트 연습장용 일봉. 이번에 받지 못한 항목(조회 실패·ONLY 로 건너뜀)은 직전 파일의 것을 그대로 둔다.
+  {
+    const file = path.join(OUT_DIR, PRACTICE_FILE), prev = readJson(file);
+    const assets = PRACTICE_IDS.map(id => practice.get(id) || ((prev && prev.assets) || []).find(a => a.id === id)).filter(Boolean);
+    const text = JSON.stringify({ note: "차트 연습장(practice.html)용 완성 일봉. 줄마다 [날짜, 시가, 고가, 저가, 종가, 거래량].", assets }) + "\n";
+    if (assets.length && (process.env.FORCE || !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text)) { fs.writeFileSync(file, text); console.log(`연습장 일봉 저장 — ${assets.map(a => a.name).join(", ")}`); }
+  }
+
   // 목록에서 빠진 종목의 파일은 지운다 (예측 기록 market/log/ 은 남겨 둔다)
-  for (const f of fs.readdirSync(OUT_DIR)) if (f.endsWith(".json") && f !== "index.json" && !seen.has(f.slice(0, -5))) { fs.unlinkSync(path.join(OUT_DIR, f)); changed++; }
+  for (const f of fs.readdirSync(OUT_DIR)) if (f.endsWith(".json") && f !== "index.json" && f !== PRACTICE_FILE && !seen.has(f.slice(0, -5))) { fs.unlinkSync(path.join(OUT_DIR, f)); changed++; }
 
   // 상황판 내용이 그대로면 파일을 건드리지 않는다 (휴일·장 마감 전에는 커밋이 생기지 않는다)
   const same = prevIndex && JSON.stringify(prevIndex.groups) === JSON.stringify(out.groups) && JSON.stringify(prevIndex.score) === JSON.stringify(out.score);
