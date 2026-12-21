@@ -25,6 +25,7 @@
   header .other:hover{border-color:var(--muted);}
   #priceBox{text-align:right;}
   header .other{margin-left:auto;}
+  header .other + .other{margin-left:0;}
   #board{padding:14px 16px 40px; max-width:1240px; margin:0 auto;}
   #board h2{display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;}
   #board h2 small{font-size:12px; font-weight:400; color:var(--muted);}
@@ -119,6 +120,7 @@
 <header>
   <h1>📊 지수·종목·코인 분석기 <span>예측과 검증</span></h1>
   <a class="other" href="https://kim-deokjung.github.io/coin-chart-analyzer/" target="_blank" rel="noopener">코인 차트 분석기 →</a>
+  <a class="other" href="practice.html">차트 연습장 →</a>
   <div id="priceBox" hidden><div class="price">-</div><div class="chg">-</div></div>
 </header>
 <div id="status">분석 결과를 불러오는 중…</div>
