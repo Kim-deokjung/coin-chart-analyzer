@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-25T15:24:32.137Z",
+  "generatedAt": "2026-12-25T20:44:04.399Z",
   "tf": "m60",
   "tfLabel": "1시간",
   "note": "조건 검색 결과이며 매매 추천이 아닙니다. 점수는 동시에 성립한 조건의 수입니다.",
@@ -11,93 +11,17 @@
       },
       "short": {
         "scanned": 40,
-        "hits": [
-          {
-            "sym": "KRW-ONDO",
-            "name": "온도파이낸스",
-            "chgRate": -4.05,
-            "score": 5,
-            "reasons": [
-              "변동성 이탈선 214.00원 하향",
-              "거래량 급증 2.4배",
-              "RSI 33 하락 우위"
-            ],
-            "price": 213,
-            "stop": 215.5,
-            "tgt": 208,
-            "rr": 2
-          },
-          {
-            "sym": "KRW-NEAR",
-            "name": "니어프로토콜",
-            "chgRate": -0.83,
-            "score": 5,
-            "reasons": [
-              "거래량 급증 2.9배",
-              "MACD 데드크로스 (2봉 전)",
-              "RSI 42 하락 우위"
-            ],
-            "price": 2994,
-            "stop": 3021,
-            "tgt": 2961.5,
-            "rr": 1.2
-          },
-          {
-            "sym": "KRW-WLD",
-            "name": "월드코인",
-            "chgRate": -1.99,
-            "score": 5,
-            "reasons": [
-              "변동성 이탈선 345.50원 하향",
-              "거래량 급증 3.1배",
-              "RSI 39 하락 우위"
-            ],
-            "price": 345,
-            "stop": 359,
-            "tgt": 326.5,
-            "rr": 1.32
-          },
-          {
-            "sym": "KRW-DOS",
-            "name": "댑오에스",
-            "chgRate": 1.63,
-            "score": 5,
-            "reasons": [
-              "거래량 폭증 6.9배 (20봉 평균 대비, 최근 3봉 최대)",
-              "MACD 데드크로스 (1봉 전)"
-            ],
-            "price": 74.8,
-            "stop": 76.2,
-            "tgt": 72.6,
-            "rr": 1.57
-          }
-        ]
+        "hits": []
       }
     },
     "binance": {
       "long": {
-        "scanned": 25,
+        "scanned": 20,
         "hits": []
       },
       "short": {
-        "scanned": 25,
-        "hits": [
-          {
-            "sym": "SOXLBUSDT",
-            "name": "SOXLB",
-            "chgRate": -5.82,
-            "score": 5,
-            "reasons": [
-              "거래량 급증 2.7배",
-              "역배열 (종가 < MA20 $38.46 < MA60 $38.67)",
-              "RSI 36 하락 우위"
-            ],
-            "price": 37.9,
-            "stop": 38.089999999999996,
-            "tgt": 35.96,
-            "rr": 10.21
-          }
-        ]
+        "scanned": 20,
+        "hits": []
       }
     }
   }
